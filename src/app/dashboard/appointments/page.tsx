@@ -26,6 +26,7 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog"
 import { toast } from "sonner"
+import { OfficialAttestationHeader } from "@/components/OfficialAttestationHeader"
 import { getCurrentUser, User as AdminUser, recordAuditLog } from "@/app/dashboard/admin/adminMockData"
 import { 
   getRegisteredCentersSync, 
@@ -1678,18 +1679,12 @@ function AppointmentsContent() {
         <DialogContent className="max-w-md rounded-2xl">
           {ticketAppointment && (
             <div className="space-y-4 py-1 text-xs">
-              {/* Entête officielle */}
-              <div className="text-center border-b border-border/60 pb-3">
-                <div className="inline-flex p-2 rounded-full bg-emerald-100 text-emerald-800 mb-1.5">
-                  <ShieldCheck className="h-6 w-6" />
-                </div>
-                <h3 className="font-black text-sm text-foreground tracking-tight">
-                  AGENCE BÉNINOISE DU MÉDICAMENT (ABMeD)
-                </h3>
-                <p className="text-[10px] font-bold text-emerald-700 uppercase">
-                  Récépissé Officiel de Rendez-vous de Dépôt
-                </p>
-              </div>
+              {/* Entête officielle : Ministère de la Santé (gauche) & ABMeD (droite) */}
+              <OfficialAttestationHeader
+                documentNumber={ticketAppointment.appointment_number}
+                documentDate={`${ticketAppointment.date} (${ticketAppointment.time_slot})`}
+                directionSubtitle="Récépissé Officiel de Rendez-vous de Dépôt"
+              />
 
               {/* N° et Date */}
               <div className="bg-muted/40 p-3 rounded-xl border border-border/60 space-y-1.5 text-center">

@@ -3,6 +3,58 @@
 import * as XLSX from "xlsx"
 import jsPDF from "jspdf"
 import autoTable from "jspdf-autotable"
+import { LOGO_MINISTERE_SANTE_BASE64, LOGO_ABMED_BASE64 } from "./officialLogosBase64"
+
+/**
+ * Dessine l'en-tête officiel réglementaire de l'ABMeD
+ * Logo Ministère de la Santé à gauche, Logo ABMeD à droite
+ */
+export function drawOfficialDocumentHeader(
+  doc: jsPDF,
+  title: string,
+  subtitle = "Direction de la Gestion des Déchets Pharmaceutiques (PSQIF)",
+  refNumber?: string,
+  dateStr?: string
+) {
+  try {
+    // Logo Ministère de la Santé (gauche) : 44mm x 13.2mm (ratio 3.33)
+    doc.addImage(LOGO_MINISTERE_SANTE_BASE64, "PNG", 14, 6, 44, 13.2)
+    // Logo ABMeD (droite) : 38mm x 13.7mm (ratio 2.78)
+    doc.addImage(LOGO_ABMED_BASE64, "PNG", 158, 6, 38, 13.7)
+  } catch (err) {
+    console.warn("Logo rendering fallback in PDF", err)
+  }
+
+  // Ligne séparatrice sous les logos
+  doc.setDrawColor(203, 213, 225)
+  doc.setLineWidth(0.4)
+  doc.line(14, 22, 196, 22)
+
+  // Direction et Référence / Date
+  doc.setFontSize(7.5)
+  doc.setFont("helvetica", "bold")
+  doc.setTextColor(71, 85, 105)
+  doc.text(subtitle, 14, 26.5)
+
+  if (refNumber || dateStr) {
+    doc.setFontSize(8)
+    doc.setFont("helvetica", "bold")
+    doc.setTextColor(27, 92, 46)
+    const rightInfo = [refNumber, dateStr ? `Date : ${dateStr}` : ""].filter(Boolean).join("  |  ")
+    doc.text(rightInfo, 196, 26.5, { align: "right" })
+  }
+
+  // Cartouche Titre Officiel du Document
+  doc.setFillColor(248, 250, 252)
+  doc.setDrawColor(226, 232, 240)
+  doc.setLineWidth(0.3)
+  doc.roundedRect(14, 29.5, 182, 8, 1, 1, "FD")
+
+  doc.setFontSize(9.5)
+  doc.setFont("helvetica", "bold")
+  doc.setTextColor(15, 23, 42)
+  doc.text(title, 105, 34.8, { align: "center" })
+}
 
 // 1. Export CSV
 export function exportToCSV(data: any[], headers: string[], filename: string) {
@@ -100,31 +152,14 @@ export function exportReceptionVoucherPDF(reception: any, samples: any[]) {
   const doc = new jsPDF()
   const nowStr = new Date().toLocaleDateString("fr-FR")
 
-  // Official ABMed Green Header Banner
-  doc.setFillColor(27, 92, 46) // #1B5C2E ABMed Green
-  doc.rect(0, 0, 210, 36, "F")
-
-  doc.setFontSize(14)
-  doc.setFont("helvetica", "bold")
-  doc.setTextColor(255, 255, 255)
-  doc.text("ATTESTATION & BON DE RÉCEPTION D'ÉCHANTILLONS", 14, 15)
-
-  doc.setFontSize(8.5)
-  doc.setFont("helvetica", "normal")
-  doc.setTextColor(220, 252, 231)
-  doc.text("AUTORITÉ BÉNINOISE DU MÉDICAMENT ET DES AUTRES PRODUITS DE SANTÉ (ABMed)", 14, 22)
-  doc.text("Système de Gestion Intégrée des Échantillons (eGED) — Certificat Officiel de Réception", 14, 28)
-
-  // Reference Badge in Header
-  doc.setFillColor(255, 255, 255)
-  doc.roundedRect(145, 9, 51, 18, 2, 2, "F")
-  doc.setTextColor(27, 92, 46)
-  doc.setFontSize(7.5)
-  doc.setFont("helvetica", "bold")
-  doc.text("N° DE RÉCEPTION", 170.5, 15, { align: "center" })
-  doc.setFontSize(10)
-  doc.setTextColor(15, 23, 42)
-  doc.text(reception.rec_number || "REC-N/A", 170.5, 22, { align: "center" })
+  // Official ABMed Header: Ministère de la Santé (gauche) & ABMeD (droite)
+  drawOfficialDocumentHeader(
+    doc,
+    "ATTESTATION & BON DE RÉCEPTION D'ÉCHANTILLONS",
+    "Direction de la Réglementation Pharmaceutique et du Contrôle de Qualité",
+    reception.rec_number ? `Réf : ${reception.rec_number}` : undefined,
+    nowStr
+  )
 
   // Two side-by-side summary boxes
   // Box 1: Structure / Demandeur (Light Slate tint + Dark border)
@@ -336,24 +371,17 @@ export function exportWasteReceptionSlipPDF(slipData: {
 }) {
   const doc = new jsPDF()
 
-  // En-tête officiel ABMed (Bandeau vert institutionnel)
-  doc.setFillColor(27, 92, 46) // Vert ABMed #1B5C2E
-  doc.rect(0, 0, 210, 36, "F")
-
-  doc.setFontSize(8)
-  doc.setTextColor(255, 255, 255)
-  doc.text("RÉPUBLIQUE DU BÉNIN — MINISTÈRE DE LA SANTÉ", 14, 10)
-  
-  doc.setFontSize(14)
-  doc.setFont("helvetica", "bold")
-  doc.text("ATTESTATION DE RÉCEPTION DE DÉCHETS PHARMACEUTIQUES", 14, 20)
-  
-  doc.setFontSize(8.5)
-  doc.setFont("helvetica", "normal")
-  doc.text("AGENCE BÉNINOISE DU MÉDICAMENT (ABMed) — GESTION DES DÉCHETS (PSQIF)", 14, 28)
+  // En-tête officiel ABMed : Ministère de la Santé (gauche) & ABMeD (droite)
+  drawOfficialDocumentHeader(
+    doc,
+    "ATTESTATION & BORDEREAU DE RÉCEPTION DE DÉCHETS PHARMACEUTIQUES",
+    "Direction de la Gestion des Déchets Pharmaceutiques (PSQIF)",
+    slipData.reception_number ? `Réf : ${slipData.reception_number}` : undefined,
+    `${slipData.reception_date || new Date().toLocaleDateString('fr-FR')} ${slipData.reception_time || ''}`.trim()
+  )
 
   // N° Bordereau & Date
-  doc.setFontSize(10)
+  doc.setFontSize(9.5)
   doc.setTextColor(27, 92, 46)
   doc.setFont("helvetica", "bold")
   doc.text(`RÉCÉPISSÉ N° : ${slipData.reception_number || 'REC-DECH-2026-0001'}`, 14, 45)
@@ -361,7 +389,7 @@ export function exportWasteReceptionSlipPDF(slipData: {
   doc.setFontSize(8.5)
   doc.setTextColor(100, 116, 139)
   doc.setFont("helvetica", "normal")
-  doc.text(`Date & heure : ${slipData.reception_date || new Date().toLocaleDateString('fr-FR')} ${slipData.reception_time || ''}`, 125, 45)
+  doc.text(`Date & heure : ${slipData.reception_date || new Date().toLocaleDateString('fr-FR')} ${slipData.reception_time || ''}`, 196, 45, { align: "right" })
 
   // Section 1 : Structure Apportrice (Cadre gauche)
   doc.setDrawColor(203, 213, 225)
@@ -564,32 +592,25 @@ export function exportDestructionCertificatePDF(certData: {
 }) {
   const doc = new jsPDF()
 
-  // En-tête officiel ABMed
-  doc.setFillColor(27, 92, 46) // Vert ABMed #1B5C2E
-  doc.rect(0, 0, 210, 36, "F")
-
-  doc.setFontSize(8)
-  doc.setTextColor(255, 255, 255)
-  doc.text("RÉPUBLIQUE DU BÉNIN — MINISTÈRE DE LA SANTÉ", 14, 10)
-
-  doc.setFontSize(14)
-  doc.setFont("helvetica", "bold")
-  doc.text("CERTIFICAT OFFICIEL DE DESTRUCTION PHARMACEUTIQUE", 14, 20)
-
-  doc.setFontSize(9)
-  doc.setFont("helvetica", "normal")
-  doc.text("AGENCE BÉNINOISE DU MÉDICAMENT (ABMed) — ATTESTATION RÉGLEMENTAIRE (PSQIF)", 14, 28)
+  // En-tête officiel ABMed : Ministère de la Santé (gauche) & ABMeD (droite)
+  drawOfficialDocumentHeader(
+    doc,
+    "CERTIFICAT OFFICIEL DE DESTRUCTION DE DÉCHETS PHARMACEUTIQUES",
+    "Direction de la Gestion des Déchets Pharmaceutiques (PSQIF)",
+    certData.certificate_number ? `Réf : ${certData.certificate_number}` : undefined,
+    certData.destruction_date || new Date().toLocaleDateString("fr-FR")
+  )
 
   // N° Certificat & Date
-  doc.setFontSize(10)
+  doc.setFontSize(9.5)
   doc.setTextColor(27, 92, 46)
   doc.setFont("helvetica", "bold")
-  doc.text(`CERTIFICAT N° : ${certData.certificate_number || 'CERT-DEST-2026-0001'}`, 14, 46)
+  doc.text(`CERTIFICAT N° : ${certData.certificate_number || 'CERT-DEST-2026-0001'}`, 14, 45)
 
-  doc.setFontSize(9)
+  doc.setFontSize(8.5)
   doc.setTextColor(100, 116, 139)
   doc.setFont("helvetica", "normal")
-  doc.text(`Date d'exécution : ${certData.destruction_date || new Date().toLocaleDateString('fr-FR')}`, 130, 46)
+  doc.text(`Date d'exécution : ${certData.destruction_date || new Date().toLocaleDateString('fr-FR')}`, 196, 45, { align: "right" })
 
   // Section 1 : Structure Bénéficiaire / Mandataire (Cadre gauche)
   doc.setDrawColor(203, 213, 225)
@@ -752,24 +773,14 @@ export function exportWasteInventoryReportPDF(inventoryData: {
 }) {
   const doc = new jsPDF()
 
-  // En-tête République du Bénin / ABMed
-  doc.setFontSize(8)
-  doc.setFont("helvetica", "bold")
-  doc.setTextColor(30, 41, 59)
-  doc.text("RÉPUBLIQUE DU BÉNIN", 14, 12)
-  doc.setFontSize(7)
-  doc.setFont("helvetica", "normal")
-  doc.text("MINISTÈRE DE LA SANTÉ", 14, 16)
-  doc.text("AGENCE BÉNINOISE DU MÉDICAMENT ET DES AUTRES PRODUITS DE SANTÉ (ABMed)", 14, 20)
-  doc.text("SYSTÈME INTÉGRÉ DE GESTION DES ÉCHANTILLONS & DÉCHETS (eGED)", 14, 24)
-
-  // Bandeau titre bordeaux / rouge déchet
-  doc.setFillColor(185, 28, 28) // red-700
-  doc.roundedRect(14, 28, 182, 13, 1.5, 1.5, "F")
-  doc.setFontSize(10.5)
-  doc.setFont("helvetica", "bold")
-  doc.setTextColor(255, 255, 255)
-  doc.text("PROCÈS-VERBAL DE CONTRÔLE D'INVENTAIRE PHYSIQUE DES DÉCHETS", 105, 36.5, { align: "center" })
+  // En-tête officiel ABMed : Ministère de la Santé (gauche) & ABMeD (droite)
+  drawOfficialDocumentHeader(
+    doc,
+    "PROCÈS-VERBAL DE CONTRÔLE D'INVENTAIRE PHYSIQUE DES DÉCHETS",
+    "Direction de la Gestion des Déchets Pharmaceutiques (PSQIF)",
+    inventoryData.inv_number ? `Réf : ${inventoryData.inv_number}` : undefined,
+    inventoryData.date || new Date().toLocaleDateString("fr-FR")
+  )
 
   // Informations de la session d'inventaire
   doc.setFillColor(248, 250, 252)

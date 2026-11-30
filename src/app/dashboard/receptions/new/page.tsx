@@ -30,6 +30,7 @@ import {
   Box, Paperclip, ShieldCheck, MessageSquare, Plus, Trash2, Printer, Download, UploadCloud, CheckCircle2, X, FileUp, FileText, Sparkles, Search, Eye, Pencil
 } from "lucide-react"
 import { exportReceptionVoucherPDF } from "@/utils/exportUtils"
+import { OfficialAttestationHeader } from "@/components/OfficialAttestationHeader"
 import { getUsers, User, recordAuditLog } from "@/app/dashboard/admin/adminMockData"
 import { broadcastDataMutation } from "@/utils/realtimeBus"
 import { 
@@ -2464,35 +2465,13 @@ function NewReceptionContent() {
               {/* DOCUMENT OFFICIEL FORMAT ATTESTATION (A4 PRINTABLE) */}
               <div id="printable-sample-receipt" className="bg-white text-slate-900 p-6 sm:p-8 rounded-xl border border-slate-300 shadow-sm space-y-5 print:border-none print:p-4 print:shadow-none">
                 
-                {/* EN-TÊTE OFFICIEL BÉNIN & ABMed */}
-                <div className="border-b-2 border-[#1B5C2E] pb-3 flex flex-col sm:flex-row justify-between items-start sm:items-center gap-2">
-                  <div>
-                    <p className="text-[10px] font-bold tracking-widest text-slate-600 uppercase">
-                      RÉPUBLIQUE DU BÉNIN — MINISTÈRE DE LA SANTÉ
-                    </p>
-                    <h1 className="text-base sm:text-lg font-black text-[#1B5C2E] tracking-tight">
-                      AGENCE BÉNINOISE DU MÉDICAMENT (ABMed)
-                    </h1>
-                    <p className="text-[11px] font-semibold text-slate-700">
-                      Direction de la Réglementation Pharmaceutique et du Contrôle de Qualité
-                    </p>
-                  </div>
-                  <div className="text-right">
-                    <span className="inline-block px-2.5 py-1 rounded bg-[#1B5C2E]/10 border border-[#1B5C2E]/30 text-xs font-mono font-bold text-[#1B5C2E]">
-                      {savedSlipData.rec_number}
-                    </span>
-                    <p className="text-[10px] text-slate-500 mt-1">
-                      Date : {savedSlipData.date_reception} {savedSlipData.time_reception}
-                    </p>
-                  </div>
-                </div>
-
-                {/* TITRE CENTRAL */}
-                <div className="text-center py-2 bg-slate-50 rounded border border-slate-200">
-                  <h2 className="text-xs sm:text-sm font-black text-slate-900 uppercase tracking-wide">
-                    ATTESTATION & BORDEREAU DE RÉCEPTION D&apos;ÉCHANTILLONS
-                  </h2>
-                </div>
+                {/* EN-TÊTE OFFICIEL : MINISTÈRE DE LA SANTÉ (GAUCHE) & ABMeD (DROITE) */}
+                <OfficialAttestationHeader
+                  documentNumber={savedSlipData.rec_number}
+                  documentDate={`${savedSlipData.date_reception} ${savedSlipData.time_reception}`}
+                  directionSubtitle="Direction de la Réglementation Pharmaceutique et du Contrôle de Qualité"
+                  title="ATTESTATION & BORDEREAU DE RÉCEPTION D'ÉCHANTILLONS"
+                />
 
                 {/* GRILLE : DEMANDEUR & PRISE EN CHARGE ABMed */}
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 text-xs">

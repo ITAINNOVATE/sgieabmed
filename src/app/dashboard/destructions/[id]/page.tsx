@@ -19,6 +19,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 
 import { createClient } from "@/utils/supabase/client"
 import { exportDestructionCertificatePDF } from "@/utils/exportUtils"
+import { OfficialAttestationHeader } from "@/components/OfficialAttestationHeader"
 import { useRealtimeSync } from "@/hooks/useRealtimeSync"
 import { broadcastDataMutation } from "@/utils/realtimeBus"
 import { recordAuditLog } from "@/app/dashboard/admin/adminMockData"
@@ -834,35 +835,13 @@ export default function DestructionDetailPage({ params }: { params?: any }) {
             {/* DOCUMENT OFFICIEL FORMAT CERTIFICAT (A4 PRINTABLE) */}
             <div id="printable-destruction-cert" className="bg-white text-slate-900 p-6 sm:p-8 rounded-xl border border-slate-300 shadow-sm space-y-5 print:border-none print:p-4 print:shadow-none">
               
-              {/* EN-TÊTE OFFICIEL ABMed */}
-              <div className="border-b-2 border-[#1B5C2E] pb-3 flex flex-col sm:flex-row justify-between items-start sm:items-center gap-2">
-                <div>
-                  <p className="text-[10px] font-bold tracking-widest text-slate-600 uppercase">
-                    RÉPUBLIQUE DU BÉNIN — MINISTÈRE DE LA SANTÉ
-                  </p>
-                  <h1 className="text-base sm:text-lg font-black text-[#1B5C2E] tracking-tight">
-                    AGENCE BÉNINOISE DU MÉDICAMENT (ABMed)
-                  </h1>
-                  <p className="text-[11px] font-semibold text-slate-700">
-                    Direction de la Gestion des Déchets Pharmaceutiques (PSQIF)
-                  </p>
-                </div>
-                <div className="text-right sm:text-right">
-                  <span className="inline-block px-2.5 py-1 rounded bg-[#1B5C2E]/10 border border-[#1B5C2E]/30 text-xs font-mono font-bold text-[#1B5C2E]">
-                    {plan.certificate_number || `CERT-DEST-2026-${plan.plan_number?.replace('DES-', '') || '001'}`}
-                  </span>
-                  <p className="text-[10px] text-slate-500 mt-1">
-                    Date : {safeFormatDate(plan.execution_date || new Date())}
-                  </p>
-                </div>
-              </div>
-
-              {/* TITRE DU CERTIFICAT */}
-              <div className="text-center py-1.5 bg-slate-50 rounded border border-slate-200">
-                <h2 className="text-xs sm:text-sm font-black text-slate-900 uppercase tracking-wide">
-                  CERTIFICAT OFFICIEL DE DESTRUCTION DE DÉCHETS PHARMACEUTIQUES
-                </h2>
-              </div>
+              {/* EN-TÊTE OFFICIEL : MINISTÈRE DE LA SANTÉ (GAUCHE) & ABMeD (DROITE) */}
+              <OfficialAttestationHeader
+                documentNumber={plan.certificate_number || `CERT-DEST-2026-${plan.plan_number?.replace('DES-', '') || '001'}`}
+                documentDate={safeFormatDate(plan.execution_date || new Date())}
+                directionSubtitle="Direction de la Gestion des Déchets Pharmaceutiques (PSQIF)"
+                title="CERTIFICAT OFFICIEL DE DESTRUCTION DE DÉCHETS PHARMACEUTIQUES"
+              />
 
               {/* GRILLE 2 CADRES : STRUCTURE & OPÉRATION */}
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 text-xs">

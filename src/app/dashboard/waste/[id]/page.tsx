@@ -15,6 +15,7 @@ import { createClient } from "@/utils/supabase/client"
 import { generateQRCodeDataUrl, formatWasteQRText } from "@/utils/qrCode"
 import { LabelPrintDialog } from "@/components/label-print-dialog"
 import { exportWasteReceptionSlipPDF } from "@/utils/exportUtils"
+import { OfficialAttestationHeader } from "@/components/OfficialAttestationHeader"
 import { resolveCenterCode } from "@/utils/centers-storage"
 
 const MOCK_WASTE_BATCHES_DETAILS: Record<string, any> = {}
@@ -408,6 +409,18 @@ export default function WasteDetailPage({ params }: { params: Promise<{ id: stri
           </DialogHeader>
 
           <div className="space-y-4 pt-2 text-xs">
+            <OfficialAttestationHeader
+              documentNumber={wasteBatch.status === 'Détruit' 
+                ? (wasteBatch.certificate_number || `CERT-DEST-2026-${wasteBatch.id?.substring(0, 5) || '0042'}`)
+                : (wasteBatch.reception_number || `REC-DECH-2026-${wasteBatch.id?.substring(0, 5) || '001'}`)
+              }
+              documentDate={wasteBatch.status === 'Détruit'
+                ? (wasteBatch.destruction_date ? new Date(wasteBatch.destruction_date).toLocaleDateString() : '28/03/2026')
+                : (wasteBatch.reception_date || (wasteBatch.created_at ? new Date(wasteBatch.created_at).toLocaleDateString() : 'Aujourd\'hui'))
+              }
+              directionSubtitle="Direction de la Gestion des Déchets Pharmaceutiques (PSQIF)"
+              title={wasteBatch.status === 'Détruit' ? "CERTIFICAT OFFICIEL DE DESTRUCTION DE DÉCHETS PHARMACEUTIQUES" : "ATTESTATION & BORDEREAU DE RÉCEPTION DE DÉCHETS"}
+            />
             {wasteBatch.status === 'Détruit' ? (
               <div className="space-y-4">
                 <div className="bg-muted/40 p-4 rounded-xl border border-border/50 grid grid-cols-2 gap-3">
