@@ -51,18 +51,29 @@ export default function DestructionDetailPage({ params }: { params?: any }) {
   const supabase = createClient()
 
   const safeItems = useMemo(() => {
-    if (!plan?.items) return []
-    if (Array.isArray(plan.items)) return plan.items
-    if (typeof plan.items === 'string') {
+    let itemsArr = plan?.items ?? plan?.items_data
+    if (!itemsArr) return []
+    if (typeof itemsArr === 'string') {
       try {
-        const p = JSON.parse(plan.items)
-        return Array.isArray(p) ? p : []
+        itemsArr = JSON.parse(itemsArr)
       } catch {
         return []
       }
     }
-    return []
-  }, [plan?.items])
+    if (!Array.isArray(itemsArr)) return []
+    return itemsArr
+  }, [plan?.items, plan?.items_data])
+
+  const totalPlanWeight = useMemo(() => {
+    if (plan?.total_weight && Number(plan.total_weight) > 0) {
+      return Number(plan.total_weight)
+    }
+    return safeItems.reduce((acc: number, it: any) => {
+      const b = it?.waste_batch || it || {}
+      const w = Number(it?.quantity ?? b.quantity ?? it?.weight ?? b.weight ?? 0)
+      return acc + (isNaN(w) ? 0 : w)
+    }, 0)
+  }, [plan?.total_weight, safeItems])
 
   const safeValidations = useMemo(() => {
     if (!plan?.validations) return []
@@ -121,7 +132,7 @@ export default function DestructionDetailPage({ params }: { params?: any }) {
           batch_number: b.batch_number || it?.waste_batch_id || "N/A",
           waste_type: b.waste_type || "Déchet pharmaceutique",
           commercial_name: b.commercial_name || "",
-          quantity: it?.quantity ?? b.quantity ?? 1,
+          quantity: it?.quantity ?? b.quantity ?? it?.weight ?? b.weight ?? 1,
           unit: b.unit || "Kg",
           reception_number: b.reception_number || "Bordereau Initial",
         }
@@ -202,6 +213,23 @@ export default function DestructionDetailPage({ params }: { params?: any }) {
               }
             }
           } catch (e) {}
+
+          // Si toujours aucun lot local, vérifier directement dans Supabase Cloud
+          if (!formatted.items || formatted.items.length === 0) {
+            try {
+              const { data: dbBatches } = await supabase
+                .from('waste_batches')
+                .select('*')
+                .eq('destruction_plan_ref', formatted.plan_number)
+              if (dbBatches && dbBatches.length > 0) {
+                formatted.items = dbBatches.map((b: any, idx: number) => ({
+                  id: `item-db-${idx}`,
+                  quantity: Number(b.quantity) || 1,
+                  waste_batch: b
+                }))
+              }
+            } catch (e) {}
+          }
         }
 
         setPlan(formatted)
@@ -615,67 +643,84 @@ export default function DestructionDetailPage({ params }: { params?: any }) {
         <div className="md:col-span-2 space-y-6">
           <Card className="shadow-sm border-border/50">
             <CardHeader className="bg-muted/20 border-b border-border/50 pb-4">
-              <div className="flex justify-between items-center">
+              <div className="flex flex-col sm:flex-row justify-between sm:items-center gap-2">
                 <CardTitle className="text-base font-bold flex items-center gap-2">
                   <Trash2 className="h-4 w-4 text-primary" />
-                  Lots concernés par la destruction ({plan.items?.length || 0})
+                  Lots concernés par la destruction ({safeItems.length})
                 </CardTitle>
-                {plan.status === 'Exécuté' && (
-                  <Badge className="bg-emerald-100 text-emerald-800 border-emerald-200 text-[10px]">
-                    Sortis du stock & Archivés
+                <div className="flex items-center gap-2 flex-wrap">
+                  <Badge variant="outline" className="bg-background text-xs font-mono font-bold text-foreground">
+                    Masse totale : {Math.round(totalPlanWeight * 10) / 10} Kg
                   </Badge>
-                )}
+                  {plan.status === 'Exécuté' && (
+                    <Badge className="bg-emerald-100 text-emerald-800 border-emerald-200 text-[10px]">
+                      Sortis du stock & Archivés
+                    </Badge>
+                  )}
+                </div>
               </div>
             </CardHeader>
             <CardContent className="pt-0 p-0">
-              <Table>
-                <TableHeader className="bg-muted/50">
-                  <TableRow>
-                    <TableHead className="pl-6 text-[11px] font-bold uppercase">N° Lot (Déchet)</TableHead>
-                    <TableHead className="text-[11px] font-bold uppercase">Structure Déposante</TableHead>
-                    <TableHead className="text-[11px] font-bold uppercase">Classification & Produits</TableHead>
-                    <TableHead className="text-right pr-6 text-[11px] font-bold uppercase">Quantité</TableHead>
-                  </TableRow>
-                </TableHeader>
-                <TableBody>
-                  {(plan.items || []).map((item: any, idx: number) => {
-                    const b = item?.waste_batch || item || {}
-                    const batchNum = b.batch_number || item?.waste_batch_id || `Lot-${idx + 1}`
-                    const source = b.source_structure || item?.source_structure || "Dépôt interne ABMed"
-                    const wasteType = b.waste_type || item?.waste_type || "Déchet pharmaceutique"
-                    const commName = b.commercial_name || item?.commercial_name || ""
-                    const qty = item?.quantity ?? b.quantity ?? 1
-                    const unit = b.unit || item?.unit || 'Kg'
-
-                    return (
-                      <TableRow key={item?.id || idx} className="text-xs">
-                        <TableCell className="pl-6 font-mono font-bold text-foreground">
-                          {batchNum}
-                        </TableCell>
-                        <TableCell className="font-semibold text-foreground">
-                          {source ? (
-                            <div className="flex items-center gap-1.5">
-                              <Building2 className="h-3.5 w-3.5 text-muted-foreground shrink-0" />
-                              <span>{source}</span>
-                            </div>
-                          ) : (
-                            <span className="text-muted-foreground italic">Dépôt interne ABMed</span>
-                          )}
-                        </TableCell>
-                        <TableCell>
-                          <p className="font-medium text-foreground">{wasteType}</p>
-                          {commName && (
-                            <p className="text-[10px] text-muted-foreground">{commName}</p>
-                          )}
-                        </TableCell>
-                        <TableCell className="text-right pr-6 font-black tabular-nums text-foreground">
-                          {qty} {unit}
+              <div className="overflow-x-auto max-h-[600px] overflow-y-auto">
+                <Table>
+                  <TableHeader className="bg-muted/50 sticky top-0 z-10 backdrop-blur-sm">
+                    <TableRow>
+                      <TableHead className="pl-6 text-[11px] font-bold uppercase">N° Lot (Déchet)</TableHead>
+                      <TableHead className="text-[11px] font-bold uppercase">Structure Déposante</TableHead>
+                      <TableHead className="text-[11px] font-bold uppercase">Classification & Produits</TableHead>
+                      <TableHead className="text-right pr-6 text-[11px] font-bold uppercase whitespace-nowrap">Poids du Lot (Kg)</TableHead>
+                    </TableRow>
+                  </TableHeader>
+                  <TableBody>
+                    {safeItems.length === 0 ? (
+                      <TableRow>
+                        <TableCell colSpan={4} className="h-24 text-center text-xs text-muted-foreground">
+                          Aucun lot rattaché à ce plan de destruction.
                         </TableCell>
                       </TableRow>
-                    )
-                  })}
-                </TableBody>
-              </Table>
+                    ) : (
+                      safeItems.map((item: any, idx: number) => {
+                        const b = item?.waste_batch || item || {}
+                        const batchNum = b.batch_number || item?.waste_batch_id || `Lot-${idx + 1}`
+                        const source = b.source_structure || item?.source_structure || "Dépôt interne ABMed"
+                        const wasteType = b.waste_type || item?.waste_type || "Déchet pharmaceutique"
+                        const commName = b.commercial_name || item?.commercial_name || ""
+                        const weightVal = Number(item?.quantity ?? b.quantity ?? item?.weight ?? b.weight ?? 0)
+                        const unit = b.unit || item?.unit || 'Kg'
+
+                        return (
+                          <TableRow key={item?.id || idx} className="text-xs hover:bg-muted/30 transition-colors">
+                            <TableCell className="pl-6 font-mono font-bold text-foreground whitespace-nowrap">
+                              {batchNum}
+                            </TableCell>
+                            <TableCell className="font-semibold text-foreground">
+                              {source ? (
+                                <div className="flex items-center gap-1.5">
+                                  <Building2 className="h-3.5 w-3.5 text-muted-foreground shrink-0" />
+                                  <span>{source}</span>
+                                </div>
+                              ) : (
+                                <span className="text-muted-foreground italic">Dépôt interne ABMed</span>
+                              )}
+                            </TableCell>
+                            <TableCell>
+                              <p className="font-medium text-foreground">{wasteType}</p>
+                              {commName && (
+                                <p className="text-[10px] text-muted-foreground truncate max-w-xs">{commName}</p>
+                              )}
+                            </TableCell>
+                            <TableCell className="text-right pr-6 font-black tabular-nums text-foreground whitespace-nowrap">
+                              <span className="bg-emerald-50 dark:bg-emerald-950/40 text-emerald-800 dark:text-emerald-300 font-bold px-2 py-0.5 rounded border border-emerald-200 dark:border-emerald-800 text-xs">
+                                {Math.round(weightVal * 10) / 10} {unit}
+                              </span>
+                            </TableCell>
+                          </TableRow>
+                        )
+                      })
+                    )}
+                  </TableBody>
+                </Table>
+              </div>
             </CardContent>
           </Card>
         </div>
@@ -865,20 +910,20 @@ export default function DestructionDetailPage({ params }: { params?: any }) {
                         <th className="p-2 border-r border-[#1B5C2E]/30 whitespace-nowrap">N° Lot Déchet</th>
                         <th className="p-2 border-r border-[#1B5C2E]/30">Structure Apportrice</th>
                         <th className="p-2 border-r border-[#1B5C2E]/30">Classification & Produits</th>
-                        <th className="p-2 text-right whitespace-nowrap">Quantité Détruite</th>
+                        <th className="p-2 text-right whitespace-nowrap">Poids Détruit (Kg)</th>
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-slate-200">
                       {(selectedCertStructure === 'all'
-                        ? (plan.items || [])
-                        : (plan.items || []).filter((it: any) => (it?.waste_batch?.source_structure || it?.source_structure) === selectedCertStructure)
+                        ? safeItems
+                        : safeItems.filter((it: any) => (it?.waste_batch?.source_structure || it?.source_structure) === selectedCertStructure)
                       ).map((item: any, idx: number) => {
                         const b = item?.waste_batch || item || {}
                         const batchNum = b.batch_number || item?.waste_batch_id || `Lot-${idx + 1}`
                         const source = b.source_structure || item?.source_structure || "Dépôt direct"
                         const wasteType = b.waste_type || item?.waste_type || "Déchet pharmaceutique"
                         const commName = b.commercial_name || item?.commercial_name || ""
-                        const qty = item?.quantity ?? b.quantity ?? 1
+                        const weightVal = Number(item?.quantity ?? b.quantity ?? item?.weight ?? b.weight ?? 0)
                         const unit = b.unit || item?.unit || 'Kg'
 
                         return (
@@ -896,7 +941,7 @@ export default function DestructionDetailPage({ params }: { params?: any }) {
                               )}
                             </td>
                             <td className="p-2 text-right font-black text-slate-900 whitespace-nowrap">
-                              {qty} {unit}
+                              {Math.round(weightVal * 10) / 10} {unit}
                             </td>
                           </tr>
                         )
@@ -907,9 +952,13 @@ export default function DestructionDetailPage({ params }: { params?: any }) {
                         </td>
                         <td className="p-2 text-right font-black text-[#1B5C2E] whitespace-nowrap">
                           {(selectedCertStructure === 'all'
-                            ? (plan.items || [])
-                            : (plan.items || []).filter((it: any) => it.waste_batch?.source_structure === selectedCertStructure)
-                          ).reduce((acc: number, it: any) => acc + (Number(it.quantity) || 0), 0).toFixed(2)} Kg/Unités
+                            ? safeItems
+                            : safeItems.filter((it: any) => (it?.waste_batch?.source_structure || it?.source_structure) === selectedCertStructure)
+                          ).reduce((acc: number, it: any) => {
+                            const b = it?.waste_batch || it || {}
+                            const w = Number(it?.quantity ?? b.quantity ?? it?.weight ?? b.weight ?? 0)
+                            return acc + (isNaN(w) ? 0 : w)
+                          }, 0).toFixed(1)} Kg
                         </td>
                       </tr>
                     </tbody>

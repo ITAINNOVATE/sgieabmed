@@ -1,12 +1,6 @@
 "use client"
 
 import { useEffect, useRef } from "react"
-import { createClient } from "@/utils/supabase/client"
-import {
-  getGlobalBroadcastChannel,
-  installLocalStorageSyncInterceptor,
-  syncPendingLocalDataToCloud,
-} from "@/utils/realtimeBus"
 
 interface UseRealtimeSyncOptions {
   tables: string[]
@@ -16,17 +10,17 @@ interface UseRealtimeSyncOptions {
 }
 
 /**
- * Hook de synchronisation automatique multi-ordinateurs et multi-niveaux en temps réel
- * - Écoute Supabase Realtime Broadcast (latence < 50ms entre tous les ordinateurs connectés)
- * - Écoute Supabase PostgreSQL Changes (réplication base de données)
- * - Écoute le canal natif BroadcastChannel (0ms entre tous les onglets du même appareil)
- * - Écoute les événements intra-application immédiats
- * - Déclenche un re-polling régulier rapide (2s) en secours
+ * Hook de synchronisation temps réel haute performance et zéro consommation de quota Realtime
+ * - Utilise le BroadcastChannel natif du navigateur (0ms entre onglets, 0 requête réseau, 0 message Supabase)
+ * - Réagit instantanément aux mutations locales (CustomEvents) et changements de stockage
+ * - Réactualise intelligemment lors du retour sur l'onglet (visibilitychange / focus)
+ * - Polling d'arrière-plan espacé et poli (uniquement quand l'onglet est actif et visible)
+ * - Zéro canal WebSocket superflu, éliminant les millions de messages Supabase Realtime
  */
 export function useRealtimeSync({
   tables,
   onSync,
-  pollIntervalMs = 2000,
+  pollIntervalMs = 45000,
   enabled = true,
 }: UseRealtimeSyncOptions) {
   const onSyncRef = useRef(onSync)
@@ -152,67 +146,7 @@ function checkIfEventIsRelevant(entity: string, tables: string[]): boolean {
   useEffect(() => {
     if (!enabled || typeof window === "undefined") return
 
-    // S'assurer que l'intercepteur de stockage local est actif
-    installLocalStorageSyncInterceptor()
-    syncPendingLocalDataToCloud()
-
-    const supabase = createClient()
-    const tablesKey = tables.join("-")
-
-    // 1. Abonnement au canal Broadcast Global Supabase (tous les postes, <50ms)
-    const broadcastChannel = getGlobalBroadcastChannel()
-    const handleBroadcastMsg = (payload: any) => {
-      const entity = (payload?.payload?.entity || payload?.entity || "").toLowerCase()
-      if (checkIfEventIsRelevant(entity, tables)) {
-        triggerSync.current()
-      }
-    }
-
-    if (broadcastChannel) {
-      broadcastChannel.on(
-        "broadcast",
-        { event: "sgie_mutation" },
-        handleBroadcastMsg
-      )
-    }
-
-    // 2. Abonnement aux Postgres Changes directs sur les tables demandées
-    const dbChannelName = `db-sync-${tablesKey}-${Math.floor(Math.random() * 10000)}`
-    const dbChannel = supabase.channel(dbChannelName)
-
-    // Filtrer pour n'écouter que les tables réellement existantes dans le schéma public Supabase
-    // et mapper les entités virtuelles (appointments, schedules, centers) vers la table réelle waste_movements
-    const KNOWN_PG_TABLES = new Set(["waste_movements", "waste_batches", "receptions", "destruction_plans"])
-    const tablesToListen = new Set<string>()
-
-    tables.forEach((t) => {
-      const low = t.toLowerCase()
-      if (KNOWN_PG_TABLES.has(low)) {
-        tablesToListen.add(low)
-      } else if (
-        low.includes("appointment") ||
-        low.includes("sched") ||
-        low.includes("rdv") ||
-        low.includes("center") ||
-        low.includes("centre")
-      ) {
-        tablesToListen.add("waste_movements")
-      }
-    })
-
-    tablesToListen.forEach((table) => {
-      dbChannel.on(
-        "postgres_changes",
-        { event: "*", schema: "public", table },
-        () => {
-          triggerSync.current()
-        }
-      )
-    })
-
-    dbChannel.subscribe()
-
-    // 3. Abonnement natif BroadcastChannel (0ms entre onglets sur la même machine)
+    // 1. Abonnement natif BroadcastChannel (0ms entre onglets sur la même machine - 0 consommation de messages Supabase)
     let nativeBc: BroadcastChannel | null = null
     if ("BroadcastChannel" in window) {
       try {
@@ -226,7 +160,7 @@ function checkIfEventIsRelevant(entity: string, tables: string[]): boolean {
       } catch (e) {}
     }
 
-    // 4. Écoute des événements locaux
+    // 2. Écoute des événements locaux intra-application
     const handleLocalSyncEvent = (e: any) => {
       const entity = e?.detail?.entity || ""
       if (checkIfEventIsRelevant(entity, tables)) {
@@ -243,6 +177,7 @@ function checkIfEventIsRelevant(entity: string, tables: string[]): boolean {
       }
     }
 
+    // 3. Réactualisation intelligente dès le retour de l'utilisateur sur l'onglet
     const handleVisibilityChange = () => {
       if (document.visibilityState === "visible") {
         triggerSync.current()
@@ -259,10 +194,10 @@ function checkIfEventIsRelevant(entity: string, tables: string[]): boolean {
     window.addEventListener("visibilitychange", handleVisibilityChange)
     window.addEventListener("focus", handleFocus)
 
-    // 5. Polling régulier de secours (toutes les 2 secondes quand la fenêtre est active)
-    const effectiveInterval = Math.min(pollIntervalMs, 2500)
+    // 4. Polling doux en tâche de fond (toutes les 45s-60s uniquement si l'onglet est visible et actif)
+    const effectiveInterval = Math.max(pollIntervalMs || 45000, 30000)
     const intervalId = setInterval(() => {
-      if (document.visibilityState === "visible") {
+      if (document.visibilityState === "visible" && typeof document.hasFocus === "function" && document.hasFocus()) {
         triggerSync.current()
       }
     }, effectiveInterval)
@@ -283,9 +218,6 @@ function checkIfEventIsRelevant(entity: string, tables: string[]): boolean {
           nativeBc.close()
         } catch (e) {}
       }
-      try {
-        supabase.removeChannel(dbChannel)
-      } catch (e) {}
     }
   }, [tables.join(","), pollIntervalMs, enabled])
 }

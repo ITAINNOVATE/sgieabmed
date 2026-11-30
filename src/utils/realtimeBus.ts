@@ -198,79 +198,14 @@ if (typeof window !== "undefined" && "BroadcastChannel" in window) {
   }
 }
 
-// Canal Supabase Realtime Broadcast partagé (WebSocket multi-ordinateurs)
-let globalSupabaseChannel: any = null
-
+// Canal Supabase Realtime neutralisé pour supprimer les 14M+ messages facturés
 export function getGlobalBroadcastChannel() {
-  if (typeof window === "undefined") return null
-  if (!globalSupabaseChannel) {
-    try {
-      const supabase = createClient()
-      globalSupabaseChannel = supabase.channel("sgie-global-live-sync", {
-        config: {
-          broadcast: { self: false, ack: false },
-        },
-      })
-
-      // 1. Écouter les diffusions WebSocket transmises par les autres ordinateurs / téléphones
-      globalSupabaseChannel.on("broadcast", { event: "sgie_mutation" }, (data: any) => {
-        const payload = data?.payload || {}
-        // Appliquer immédiatement toute valeur clé-valeur transmise en direct (< 50ms)
-        if (payload.kvValues && typeof payload.kvValues === "object" && originalSetItem && originalGetItem) {
-          Object.entries(payload.kvValues).forEach(([k, v]) => {
-            if (typeof v === "string" && isCloudReplicatedKey(k) && originalGetItem!(k) !== v) {
-              try {
-                originalSetItem!(k, v)
-              } catch {}
-            }
-          })
-        }
-        try {
-          window.dispatchEvent(new CustomEvent("eged-data-updated", { detail: payload }))
-          window.dispatchEvent(new CustomEvent("sgie-sync-event", { detail: payload }))
-        } catch (e) {}
-      })
-
-      // 2. Écouter en direct toutes les réplications PostgreSQL Cloud de Supabase
-      globalSupabaseChannel.on("postgres_changes", { event: "*", schema: "public" }, (data: any) => {
-        const record: any = data.new || data.old
-        if (data.table === "waste_movements" && record?.type === "CLOUD_KV_SYNC" && record?.batch && typeof record?.observations === "string") {
-          if (originalSetItem && originalGetItem && isCloudReplicatedKey(record.batch)) {
-            if (originalGetItem(record.batch) !== record.observations) {
-              try {
-                originalSetItem(record.batch, record.observations)
-              } catch {}
-            }
-          }
-        }
-        const payload: MutationPayload = {
-          entity: record?.type === "CLOUD_KV_SYNC" && record?.batch ? `${data.table},${record.batch}` : (data.table || "database"),
-          action: data.eventType || "change",
-          record,
-          timestamp: Date.now()
-        }
-        try {
-          window.dispatchEvent(new CustomEvent("eged-data-updated", { detail: payload }))
-          window.dispatchEvent(new CustomEvent("sgie-sync-event", { detail: payload }))
-        } catch (e) {}
-      })
-
-      // Inscription au canal une fois les gestionnaires d'événements attachés
-      globalSupabaseChannel.subscribe((status: string) => {
-        if (status === "SUBSCRIBED") {
-          console.log("[RealtimeBus] Connecté au réseau WebSocket & PostgreSQL global SGIE")
-        }
-      })
-    } catch (e) {
-      console.warn("[RealtimeBus] Erreur initialisation canal Supabase:", e)
-    }
-  }
-  return globalSupabaseChannel
+  return null
 }
 
 /**
- * Diffuse instantanément une modification à tous les composants, tous les onglets
- * et tous les postes connectés à la plateforme.
+ * Diffuse instantanément une modification à tous les composants et tous les onglets
+ * via le BroadcastChannel natif du navigateur et les CustomEvents (0 message Supabase Realtime).
  */
 export function broadcastDataMutation(payload: MutationPayload) {
   if (typeof window === "undefined") return
@@ -280,105 +215,44 @@ export function broadcastDataMutation(payload: MutationPayload) {
     timestamp: payload.timestamp || Date.now(),
   }
 
-  // 1. Émission locale immédiate (même onglet)
+  // 1. Émission locale immédiate dans la même fenêtre (0ms)
   try {
     window.dispatchEvent(new CustomEvent("eged-data-updated", { detail: fullPayload }))
     window.dispatchEvent(new CustomEvent("sgie-sync-event", { detail: fullPayload }))
   } catch (e) {}
 
-  // 2. Émission inter-onglets (même ordinateur, 0ms)
+  // 2. Émission inter-onglets native (même ordinateur, 0ms, 0 consommation quota Supabase)
   try {
     if (nativeBroadcastChannel) {
       nativeBroadcastChannel.postMessage(fullPayload)
     }
   } catch (e) {}
-
-  // 3. Émission WebSocket Supabase Realtime Broadcast (tous les postes dans le monde, <50ms)
-  try {
-    const channel = getGlobalBroadcastChannel()
-    if (channel) {
-      channel.send({
-        type: "broadcast",
-        event: "sgie_mutation",
-        payload: fullPayload,
-      })
-    }
-  } catch (e) {
-    console.warn("[RealtimeBus] Échec broadcast Supabase:", e)
-  }
 }
 
 // -------------------------------------------------------------
-// Intercepteur transparent de localStorage pour auto-propager
-// toute opération sans modifier le code existant (sans boucle)
+// Intercepteur transparent de localStorage sécurisé
+// (Synchronisation locale 0ms sans tempête réseau)
 // -------------------------------------------------------------
 let isInterceptorInstalled = false
 export function installLocalStorageSyncInterceptor() {
   if (typeof window === "undefined" || isInterceptorInstalled || !originalSetItem || !originalRemoveItem || !originalGetItem) return
   isInterceptorInstalled = true
 
-  const criticalKeyPrefixes = [
-    "reception",
-    "waste",
-    "sample",
-    "mvt",
-    "movement",
-    "destruction",
-    "invent",
-    "magasin",
-    "location",
-    "center",
-    "centre",
-    "appointment",
-    "sched",
-    "rdv",
-    "user",
-    "role",
-    "admin",
-    "setting",
-    "document",
-  ]
-
-  let throttleTimer: any = null
-  let pendingKeys: string[] = []
-  let pendingKvMap: Record<string, string> = {}
-
-  const triggerBroadcast = (key: string, action: string, value?: string) => {
-    if (!pendingKeys.includes(key)) {
-      pendingKeys.push(key)
-    }
-    if (value !== undefined && isCloudReplicatedKey(key) && value.length < 150000) {
-      pendingKvMap[key] = value
-    }
-    if (throttleTimer) return
-    throttleTimer = setTimeout(() => {
-      const keysSnapshot = [...pendingKeys]
-      const kvSnapshot = { ...pendingKvMap }
-      pendingKeys = []
-      pendingKvMap = {}
-      throttleTimer = null
-
-      broadcastDataMutation({
-        entity: keysSnapshot.join(","),
-        action,
-        kvValues: Object.keys(kvSnapshot).length > 0 ? kvSnapshot : undefined,
-      })
-    }, 40)
-  }
-
+  // Intercepteur léger : préserve le stockage sans déclencher de boucles WebSocket
   localStorage.setItem = function (key: string, value: string) {
     const prevValue = originalGetItem!.call(this, key)
     originalSetItem!.apply(this, [key, value])
-    // Éviter toute tempête/boucle de synchronisation si la valeur n'a pas changé
     if (prevValue === value) return
 
-    if (isCloudReplicatedKey(key)) {
-      pushKeyValueToCloud(key, value)
-    }
-
-    const lowerKey = key.toLowerCase()
-    if (criticalKeyPrefixes.some((prefix) => lowerKey.includes(prefix))) {
-      triggerBroadcast(key, "set", value)
+    // Notification native inter-onglets via BroadcastChannel
+    if (nativeBroadcastChannel) {
+      try {
+        nativeBroadcastChannel.postMessage({
+          entity: key,
+          action: "set",
+          timestamp: Date.now()
+        })
+      } catch (e) {}
     }
   }
 
@@ -387,9 +261,14 @@ export function installLocalStorageSyncInterceptor() {
     originalRemoveItem!.apply(this, [key])
     if (prevValue === null) return
 
-    const lowerKey = key.toLowerCase()
-    if (criticalKeyPrefixes.some((prefix) => lowerKey.includes(prefix))) {
-      triggerBroadcast(key, "remove")
+    if (nativeBroadcastChannel) {
+      try {
+        nativeBroadcastChannel.postMessage({
+          entity: key,
+          action: "remove",
+          timestamp: Date.now()
+        })
+      } catch (e) {}
     }
   }
 }
@@ -613,30 +492,17 @@ export async function syncPendingLocalDataToCloud() {
   }
 }
 
-// Installation automatique dès le chargement client
+// Installation automatique propre dès le chargement client (sans intervalles agressifs)
 if (typeof window !== "undefined") {
   installLocalStorageSyncInterceptor()
-  getGlobalBroadcastChannel()
   setTimeout(() => {
+    pullSharedKeyValuesFromCloud()
     syncPendingLocalDataToCloud()
-  }, 800)
-  // Synchronisation rapide (8s) des configurations, comptes, permissions, finances et emplacements partagés
-  setInterval(() => {
-    if (document.visibilityState === "visible") {
-      pullSharedKeyValuesFromCloud()
-    }
-  }, 8000)
-  // Rattrapage périodique complet : toute saisie restée locale est renvoyée au Cloud sans attendre un rechargement
-  setInterval(() => {
-    syncPendingLocalDataToCloud()
-  }, 45000)
-  // Rattrapage immédiat au retour de connexion Internet ou au retour sur l'onglet
+  }, 2000)
+
+  // Rattrapage lors du retour en ligne
   window.addEventListener("online", () => {
+    pullSharedKeyValuesFromCloud()
     syncPendingLocalDataToCloud()
-  })
-  document.addEventListener("visibilitychange", () => {
-    if (document.visibilityState === "visible") {
-      syncPendingLocalDataToCloud()
-    }
   })
 }

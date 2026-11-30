@@ -266,8 +266,10 @@ export default function DestructionsClient({ initialPlans }: { initialPlans: any
           <CardContent className="p-3 flex items-center gap-3">
             <div className="p-2 bg-amber-500/10 text-amber-600 rounded-lg"><AlertTriangle className="h-4 w-4" /></div>
             <div>
-              <p className="text-[9.5px] font-bold uppercase tracking-wider text-muted-foreground">Destructions en attente</p>
-              <h3 className="text-xl font-black text-foreground">{plansList.filter(p => ['Validation Responsable', 'Validation Qualité', 'En attente exécution'].includes(p.status)).length}</h3>
+              <p className="text-[9.5px] font-bold uppercase tracking-wider text-muted-foreground">Destructions en attente / initiées</p>
+              <h3 className="text-xl font-black text-foreground">
+                {plansList.filter(p => !p.status || ['En préparation', 'Validation Responsable', 'Validation Qualité', 'En attente exécution'].includes(p.status)).length}
+              </h3>
             </div>
           </CardContent>
         </Card>
@@ -275,8 +277,10 @@ export default function DestructionsClient({ initialPlans }: { initialPlans: any
           <CardContent className="p-3 flex items-center gap-3">
             <div className="p-2 bg-blue-500/10 text-blue-600 rounded-lg"><ShieldCheck className="h-4 w-4" /></div>
             <div>
-              <p className="text-[9.5px] font-bold uppercase tracking-wider text-muted-foreground">En cours de validation</p>
-              <h3 className="text-xl font-black text-foreground">{plansList.filter(p => ['Validation Responsable', 'Validation Qualité'].includes(p.status)).length}</h3>
+              <p className="text-[9.5px] font-bold uppercase tracking-wider text-muted-foreground">En cours d'approbation</p>
+              <h3 className="text-xl font-black text-foreground">
+                {plansList.filter(p => ['Validation Responsable', 'Validation Qualité', 'En attente exécution'].includes(p.status)).length}
+              </h3>
             </div>
           </CardContent>
         </Card>
@@ -285,7 +289,9 @@ export default function DestructionsClient({ initialPlans }: { initialPlans: any
             <div className="p-2 bg-emerald-500/10 text-emerald-600 rounded-lg"><CheckCircle2 className="h-4 w-4" /></div>
             <div>
               <p className="text-[9.5px] font-bold uppercase tracking-wider text-muted-foreground">Destructions exécutées</p>
-              <h3 className="text-xl font-black text-foreground">{plansList.filter(p => p.status === 'Exécuté' || p.status === 'Archivé').length}</h3>
+              <h3 className="text-xl font-black text-foreground">
+                {plansList.filter(p => p.status === 'Exécuté' || p.status === 'Archivé').length}
+              </h3>
             </div>
           </CardContent>
         </Card>
@@ -342,11 +348,18 @@ export default function DestructionsClient({ initialPlans }: { initialPlans: any
                   <TableRow><TableCell colSpan={6} className="h-16 text-center text-xs text-muted-foreground">Aucun plan de destruction trouvé.</TableCell></TableRow>
                 ) : (
                   filteredPlans.map((plan) => {
-                    const rawItems = Array.isArray(plan?.items) ? plan.items : []
-                    const totalQty = rawItems.length > 0 
-                      ? rawItems.reduce((acc: number, item: any) => acc + (Number(item?.quantity) || 0), 0)
-                      : (Number(plan.total_weight) || 150)
-                    const itemsCount = rawItems.length || (Array.isArray(plan?.batches) ? plan.batches.length : 3)
+                    const rawItems = Array.isArray(plan?.items) && plan.items.length > 0 
+                      ? plan.items 
+                      : (Array.isArray(plan?.items_data) ? plan.items_data : [])
+                    const totalQty = (Number(plan.total_weight) > 0)
+                      ? Number(plan.total_weight)
+                      : (rawItems.length > 0 
+                          ? rawItems.reduce((acc: number, item: any) => {
+                              const b = item?.waste_batch || item || {}
+                              return acc + (Number(item?.quantity ?? b.quantity ?? item?.weight ?? b.weight ?? 0))
+                            }, 0)
+                          : 0)
+                    const itemsCount = rawItems.length || (Array.isArray(plan?.batches) ? plan.batches.length : (Number(plan.items_count) || 1))
                     const dates = extractPlanDates(plan)
                     const isExecuted = plan.status === 'Exécuté' || plan.status === 'Archivé'
                     

@@ -105,11 +105,10 @@ export default function AuditAdminPage() {
     window.addEventListener("admin_logs_updated", handleLogsUpdated)
     window.addEventListener("storage", handleLogsUpdated)
 
-    // Horloge temps réel toutes les 3 secondes pour rafraîchir les durées de sessions actives
+    // Horloge pour rafraîchir les durées relatives affichées
     const interval = setInterval(() => {
       setCurrentTime(Date.now())
-      loadData(true)
-    }, 3500)
+    }, 10000)
 
     return () => {
       window.removeEventListener("admin_logs_updated", handleLogsUpdated)
