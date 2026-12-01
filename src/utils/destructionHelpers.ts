@@ -105,18 +105,35 @@ export function extractPlanDestructor(plan: any): {
 }
 
 /**
- * Nettoie les balises techniques [PERIODE:...] et [DESTRUCTEUR:...] des observations.
+ * Extrait la personne ayant initié le plan de destruction (traçabilité).
+ */
+export function extractPlanInitiator(plan: any): string {
+  if (plan?.initiated_by && String(plan.initiated_by).trim()) {
+    return String(plan.initiated_by).trim()
+  }
+  if (plan?.observations && typeof plan.observations === "string") {
+    const match = plan.observations.match(/\[INITIATEUR:([^\]]+)\]/)
+    if (match && match[1]?.trim()) {
+      return match[1].trim()
+    }
+  }
+  return plan?.created_by_name || plan?.supervisor_name || "Agent ABMeD"
+}
+
+/**
+ * Nettoie les balises techniques [PERIODE:...], [DESTRUCTEUR:...] et [INITIATEUR:...] des observations.
  */
 export function cleanPlanObservations(observations?: string | null): string {
   if (!observations) return ""
   return observations
     .replace(/\[PERIODE:[^\]]+\]\s*/g, "")
     .replace(/\[DESTRUCTEUR:[^\]]*\]\s*/g, "")
+    .replace(/\[INITIATEUR:[^\]]*\]\s*/g, "")
     .trim()
 }
 
 /**
- * Encode les métadonnées de période et de structure de destruction dans les observations
+ * Encode les métadonnées de période, de structure de destruction et d'initiateur dans les observations
  * pour garantir la persistance multi-postes sur Supabase sans migration destructive.
  */
 export function encodePlanObservations(params: {
@@ -124,6 +141,7 @@ export function encodePlanObservations(params: {
   endDate: string
   destructorStructure?: string
   destructorRepresentative?: string
+  initiatedBy?: string
   userObservations?: string
 }): string {
   const tags: string[] = []
@@ -134,6 +152,10 @@ export function encodePlanObservations(params: {
   const r = (params.destructorRepresentative || "").replace(/\]|\|\|/g, " ").trim()
   if (s || r) {
     tags.push(`[DESTRUCTEUR:${s}||${r}]`)
+  }
+  const init = (params.initiatedBy || "").replace(/\]/g, " ").trim()
+  if (init) {
+    tags.push(`[INITIATEUR:${init}]`)
   }
   const cleanUser = cleanPlanObservations(params.userObservations)
   if (cleanUser) {

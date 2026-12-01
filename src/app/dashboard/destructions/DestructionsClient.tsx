@@ -19,7 +19,7 @@ import { broadcastDataMutation } from "@/utils/realtimeBus"
 import { recordAuditLog } from "@/app/dashboard/admin/adminMockData"
 import { toast } from "sonner"
 import "@/utils/waste-locations"
-import { extractPlanDates as extractPlanDatesHelper, isPlanApprovedOrExecuted } from "@/utils/destructionHelpers"
+import { extractPlanDates as extractPlanDatesHelper, extractPlanInitiator, isPlanApprovedOrExecuted } from "@/utils/destructionHelpers"
 
 export function safeFormatDate(dateVal: any, fallback = "—"): string {
   if (!dateVal) return fallback
@@ -208,7 +208,7 @@ export default function DestructionsClient({ initialPlans }: { initialPlans: any
     switch(status) {
       case 'En préparation': return <Badge className="bg-blue-100 text-blue-800 text-[10px]">{status}</Badge>
       case 'Validation Responsable': return <Badge className="bg-amber-100 text-amber-800 text-[10px]">{status}</Badge>
-      case 'Validation Qualité': return <Badge className="bg-purple-100 text-purple-800 text-[10px]">{status}</Badge>
+      case 'Validation Qualité': return <Badge className="bg-purple-100 text-purple-800 text-[10px]">Validation DLVS</Badge>
       case 'En attente exécution': return <Badge className="bg-emerald-100 text-emerald-800 border border-emerald-200 text-[10px]">Approuvé (Sorti du stock)</Badge>
       case 'Exécuté': return <Badge className="bg-[#1B5C2E] text-white text-[10px]">Exécuté &amp; Certifié</Badge>
       case 'Rejeté': return <Badge className="bg-red-100 text-red-800 text-[10px]">{status}</Badge>
@@ -315,7 +315,7 @@ export default function DestructionsClient({ initialPlans }: { initialPlans: any
                   <SelectItem value="all">Tous les statuts</SelectItem>
                   <SelectItem value="En préparation">En préparation</SelectItem>
                   <SelectItem value="Validation Responsable">Validation Responsable</SelectItem>
-                  <SelectItem value="Validation Qualité">Validation Qualité</SelectItem>
+                  <SelectItem value="Validation Qualité">Validation DLVS</SelectItem>
                   <SelectItem value="En attente exécution">En attente exécution</SelectItem>
                   <SelectItem value="Exécuté">Exécuté</SelectItem>
                 </SelectContent>
@@ -329,6 +329,7 @@ export default function DestructionsClient({ initialPlans }: { initialPlans: any
               <TableHeader className="bg-muted/40">
                 <TableRow>
                   <TableHead className="py-2 text-[11px] font-bold uppercase pl-4">N° Plan</TableHead>
+                  <TableHead className="py-2 text-[11px] font-bold uppercase">Initié par</TableHead>
                   <TableHead className="py-2 text-[11px] font-bold uppercase">Période Planifiée</TableHead>
                   <TableHead className="py-2 text-[11px] font-bold uppercase">Nombre de Lots</TableHead>
                   <TableHead className="py-2 text-[11px] font-bold uppercase">Masse Totale</TableHead>
@@ -338,7 +339,7 @@ export default function DestructionsClient({ initialPlans }: { initialPlans: any
               </TableHeader>
               <TableBody>
                 {filteredPlans.length === 0 ? (
-                  <TableRow><TableCell colSpan={6} className="h-16 text-center text-xs text-muted-foreground">Aucun plan de destruction trouvé.</TableCell></TableRow>
+                  <TableRow><TableCell colSpan={7} className="h-16 text-center text-xs text-muted-foreground">Aucun plan de destruction trouvé.</TableCell></TableRow>
                 ) : (
                   filteredPlans.map((plan) => {
                     const rawItems = Array.isArray(plan?.items) && plan.items.length > 0 
@@ -354,7 +355,7 @@ export default function DestructionsClient({ initialPlans }: { initialPlans: any
                           : 0)
                     const itemsCount = rawItems.length || (Array.isArray(plan?.batches) ? plan.batches.length : (Number(plan.items_count) || 1))
                     const dates = extractPlanDates(plan)
-                    const isExecuted = plan.status === 'Exécuté' || plan.status === 'Archivé'
+                    const initiator = extractPlanInitiator(plan)
                     
                     return (
                       <TableRow key={plan.id} className="text-xs hover:bg-muted/30 transition-colors">
@@ -366,6 +367,10 @@ export default function DestructionsClient({ initialPlans }: { initialPlans: any
                           >
                             {plan.plan_number}
                           </Link>
+                        </TableCell>
+
+                        <TableCell className="py-2 font-medium text-foreground max-w-[180px] truncate" title={initiator}>
+                          {initiator}
                         </TableCell>
                         
                         {/* PÉRIODE PLANIFIÉE (DATE DÉBUT & DATE FIN) */}

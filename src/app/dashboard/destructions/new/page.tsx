@@ -22,10 +22,11 @@ import {
 
 import { createClient } from "@/utils/supabase/client"
 import { broadcastDataMutation } from "@/utils/realtimeBus"
-import { recordAuditLog } from "@/app/dashboard/admin/adminMockData"
+import { getCurrentUser, recordAuditLog } from "@/app/dashboard/admin/adminMockData"
 import {
   extractPlanDates,
   extractPlanDestructor,
+  extractPlanInitiator,
   cleanPlanObservations,
   encodePlanObservations,
   chunkArray,
@@ -267,11 +268,21 @@ function DestructionPlanFormContent() {
 
       const totalPlanWeight = selectedItems.reduce((acc, it) => acc + (Number(it.quantity) || 0), 0)
 
+      const currentUser = getCurrentUser()
+      const currentUserLabel = currentUser
+        ? `${currentUser.first_name || ""} ${currentUser.last_name || ""}`.trim() +
+          (currentUser.fonction ? ` (${currentUser.fonction})` : "")
+        : (values.supervisor_name || "Agent ABMeD")
+      const initiatedBy = isEditMode && existingPlan
+        ? extractPlanInitiator(existingPlan)
+        : currentUserLabel
+
       const encodedObservations = encodePlanObservations({
         startDate: values.planned_start_date,
         endDate: values.planned_end_date,
         destructorStructure: values.destructor_structure,
         destructorRepresentative: values.destructor_representative,
+        initiatedBy,
         userObservations: values.observations,
       })
 
@@ -284,6 +295,7 @@ function DestructionPlanFormContent() {
         destruction_method: values.destruction_method,
         destruction_site: values.destruction_site,
         supervisor_name: values.supervisor_name,
+        initiated_by: initiatedBy,
         destructor_structure: values.destructor_structure,
         destructor_representative: values.destructor_representative || "",
         observations: encodedObservations,

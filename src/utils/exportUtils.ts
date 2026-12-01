@@ -583,6 +583,7 @@ export function exportDestructionCertificatePDF(certData: {
   source_type?: string
   city?: string
   supervisor_name?: string
+  initiated_by?: string
   quality_manager_name?: string
   destructor_structure?: string
   destructor_representative?: string
@@ -638,27 +639,31 @@ export function exportDestructionCertificatePDF(certData: {
   // Section 1 : Identification du Plan & Structures Déposantes (Cadre gauche)
   doc.setDrawColor(203, 213, 225)
   doc.setFillColor(248, 250, 252)
-  doc.roundedRect(14, 52, 88, 46, 2, 2, "FD")
+  doc.roundedRect(14, 52, 88, 50, 2, 2, "FD")
 
   doc.setFontSize(8.5)
   doc.setTextColor(15, 23, 42)
   doc.setFont("helvetica", "bold")
-  doc.text("1. PLAN & STRUCTURES DÉPOSANTES", 18, 59)
+  doc.text("1. PLAN & STRUCTURE DÉPOSANTE", 18, 59)
   doc.line(18, 61, 98, 61)
 
   doc.setFontSize(8)
   doc.setFont("helvetica", "normal")
-  const truncStruct = (certData.source_structure || "Toutes structures concernées").slice(0, 42)
-  doc.text(`Établissement : ${truncStruct}`, 18, 68)
-  doc.text(`Réf. Plan ABMeD : ${certData.plan_number || 'DES-2026-0001'}`, 18, 74)
-  doc.text(`Période : ${certData.planned_period || certData.destruction_date || 'Non définie'}`, 18, 80)
-  doc.text(`Localité : ${certData.city || 'Cotonou / Bénin'}`, 18, 86)
-  doc.text(`Statut : ${certData.plan_status || (isExecuted ? 'Exécuté' : 'Approuvé')}`, 18, 92)
+  const displayEstablishment = certData.source_structure && !certData.source_structure.includes(",")
+    ? certData.source_structure.slice(0, 40)
+    : "ABMeD"
+  doc.text(`Établissement : ${displayEstablishment}`, 18, 67.5)
+  doc.text(`Réf. Plan ABMeD : ${certData.plan_number || 'DES-2026-0001'}`, 18, 73.5)
+  doc.text(`Initié par : ${(certData.initiated_by || certData.supervisor_name || 'Agent ABMeD').slice(0, 38)}`, 18, 79.5)
+  doc.text(`Période : ${(certData.planned_period || certData.destruction_date || 'Non définie').slice(0, 40)}`, 18, 85.5)
+  doc.text(`Localité : ${certData.city || 'Cotonou / Bénin'}`, 18, 91.5)
+  const displayStatus = certData.plan_status === "Validation Qualité" ? "Validation DLVS" : (certData.plan_status || (isExecuted ? 'Exécuté' : 'Approuvé'))
+  doc.text(`Statut : ${displayStatus}`, 18, 97.5)
 
   // Section 2 : Détails de l'Opération & Structure en charge (Cadre droit)
   doc.setDrawColor(203, 213, 225)
   doc.setFillColor(248, 250, 252)
-  doc.roundedRect(108, 52, 88, 46, 2, 2, "FD")
+  doc.roundedRect(108, 52, 88, 50, 2, 2, "FD")
 
   doc.setFontSize(8.5)
   doc.setTextColor(15, 23, 42)
@@ -668,11 +673,11 @@ export function exportDestructionCertificatePDF(certData: {
 
   doc.setFontSize(8)
   doc.setFont("helvetica", "normal")
-  doc.text(`Structure : ${destructorStructure.slice(0, 42)}`, 112, 68)
-  doc.text(`Site : ${(certData.destruction_site || "Centre d'Incinération Agréé Cotonou").slice(0, 44)}`, 112, 74)
-  doc.text(`Méthode : ${(certData.destruction_method || 'Incinération haute température (>1200°C)').slice(0, 42)}`, 112, 80)
-  doc.text(`Resp. ABMeD : ${(certData.supervisor_name || 'Responsable Déchets ABMeD').slice(0, 40)}`, 112, 86)
-  doc.text(`Contrôle : Procédure à Quatre Yeux (ABMeD)`, 112, 92)
+  doc.text(`Structure : ${destructorStructure.slice(0, 40)}`, 112, 67.5)
+  doc.text(`Site : ${(certData.destruction_site || "Centre d'Incinération Agréé Cotonou").slice(0, 42)}`, 112, 73.5)
+  doc.text(`Méthode : ${(certData.destruction_method || 'Incinération haute température (>1200°C)').slice(0, 40)}`, 112, 79.5)
+  doc.text(`Resp. ABMeD : ${(certData.supervisor_name || 'Responsable Déchets ABMeD').slice(0, 38)}`, 112, 85.5)
+  doc.text(`Approbation : DLVS — Procédure à Quatre Yeux`, 112, 91.5)
 
   // Tableau des Déchets
   doc.setFontSize(10)
@@ -681,7 +686,7 @@ export function exportDestructionCertificatePDF(certData: {
   doc.text(
     isExecuted ? "3. INVENTAIRE DES LOTS DÉTRUITS" : "3. INVENTAIRE DES LOTS CONCERNÉS PAR LE PLAN",
     14,
-    108
+    111
   )
 
   const headers = [
@@ -715,7 +720,7 @@ export function exportDestructionCertificatePDF(certData: {
   }
 
   autoTable(doc, {
-    startY: 112,
+    startY: 115,
     head: [headers],
     body: rows,
     theme: "striped",

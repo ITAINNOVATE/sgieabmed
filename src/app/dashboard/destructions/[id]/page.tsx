@@ -7,7 +7,7 @@ import { toast } from "sonner"
 import { 
   ArrowLeft, CheckCircle2, XCircle, Flame, ShieldCheck, Printer, 
   Download, Clock, Building2, FileText, Award, Check, Trash2,
-  Pencil, Calendar, History
+  Pencil, Calendar, History, User
 } from "lucide-react"
 
 import { Button } from "@/components/ui/button"
@@ -22,10 +22,11 @@ import { exportDestructionCertificatePDF } from "@/utils/exportUtils"
 import { OfficialAttestationHeader } from "@/components/OfficialAttestationHeader"
 import { useRealtimeSync } from "@/hooks/useRealtimeSync"
 import { broadcastDataMutation } from "@/utils/realtimeBus"
-import { recordAuditLog } from "@/app/dashboard/admin/adminMockData"
+import { getCurrentUser, recordAuditLog, User as AdminUser } from "@/app/dashboard/admin/adminMockData"
 import {
   extractPlanDates,
   extractPlanDestructor,
+  extractPlanInitiator,
   isPlanApprovedOrExecuted,
   executeAutomaticStockExitForPlan,
   chunkArray,
@@ -50,12 +51,31 @@ export default function DestructionDetailPage({ params }: { params?: any }) {
   const cleanId = rawId ? decodeURIComponent(rawId).trim() : ""
 
   const [plan, setPlan] = useState<any>(null)
+  const [currentUser, setCurrentUser] = useState<AdminUser | null>(null)
   const [loading, setLoading] = useState(true)
   const [isProcessing, setIsProcessing] = useState(false)
   const [showCertificateModal, setShowCertificateModal] = useState(false)
   const [selectedCertStructure, setSelectedCertStructure] = useState("all")
   const router = useRouter()
   const supabase = createClient()
+
+  useEffect(() => {
+    setCurrentUser(getCurrentUser())
+  }, [])
+
+  const isDLVSUser = useMemo(() => {
+    if (!currentUser) return false
+    const fn = String(currentUser.fonction || "").toUpperCase()
+    const rl = String(currentUser.role || "").toUpperCase()
+    const un = String(currentUser.username || "").toLowerCase()
+    const em = String(currentUser.email || "").toLowerCase()
+    return (
+      fn.includes("DLVS") ||
+      rl.includes("DLVS") ||
+      un === "j.satchivi" ||
+      em === "ksatchivi@gouv.bj"
+    )
+  }, [currentUser])
 
   const safeItems = useMemo(() => {
     let itemsArr = plan?.items ?? plan?.items_data
@@ -107,10 +127,11 @@ export default function DestructionDetailPage({ params }: { params?: any }) {
   }, [safeItems])
 
   const isRespDechetsValidated = safeValidations.some((v: any) => v?.role === 'Responsable Déchets' && v?.status === 'Approuvé') || ['Validation Qualité', 'En attente exécution', 'Exécuté', 'Archivé'].includes(plan?.status)
-  const isQualiteValidated = safeValidations.some((v: any) => v?.role === 'Responsable Qualité' && v?.status === 'Approuvé') || ['En attente exécution', 'Exécuté', 'Archivé'].includes(plan?.status)
+  const isQualiteValidated = safeValidations.some((v: any) => (v?.role === 'DLVS' || v?.role === 'Responsable Qualité') && v?.status === 'Approuvé') || ['En attente exécution', 'Exécuté', 'Archivé'].includes(plan?.status)
   const isPlanApproved = isPlanApprovedOrExecuted(plan?.status)
   const planDates = useMemo(() => (plan ? extractPlanDates(plan) : { startDate: "", endDate: "", isPeriod: false }), [plan])
   const planDestructor = useMemo(() => (plan ? extractPlanDestructor(plan) : { structure: "", representative: "" }), [plan])
+  const planInitiator = useMemo(() => (plan ? extractPlanInitiator(plan) : "Agent ABMeD"), [plan])
 
   const handleDownloadCertificatePdf = () => {
     if (!plan) return
@@ -124,7 +145,7 @@ export default function DestructionDetailPage({ params }: { params?: any }) {
       : rawItems.filter((it: any) => (it?.waste_batch?.source_structure || it?.source_structure) === selectedCertStructure)
 
     const structureName = selectedCertStructure === "all"
-      ? (structuresInPlan.length > 0 ? structuresInPlan.join(", ") : "Toutes structures bénéficiaires")
+      ? "ABMeD"
       : selectedCertStructure
 
     const plannedPeriodLabel = planDates.isPeriod
@@ -146,6 +167,7 @@ export default function DestructionDetailPage({ params }: { params?: any }) {
       source_type: "Officine / Grossiste / Établissement de Santé",
       city: "Cotonou",
       supervisor_name: plan.supervisor_name || "Responsable Déchets — ABMeD",
+      initiated_by: planInitiator,
       destructor_structure: planDestructor.structure,
       destructor_representative: planDestructor.representative,
       items: itemsToCertify.map((it: any) => {
@@ -280,18 +302,27 @@ export default function DestructionDetailPage({ params }: { params?: any }) {
   })
 
   const handleValidation = async (role: string, action: 'Approuver' | 'Rejeter') => {
+    const isDLVSStep = role === 'DLVS' || role === 'Responsable Qualité'
+    if (isDLVSStep && !isDLVSUser) {
+      toast.error("Seule la DLVS connectée sur son compte est habilitée à effectuer cette validation.")
+      return
+    }
+
     setIsProcessing(true)
     try {
       const nowIso = new Date().toISOString()
       let newStatus = plan.status
-      const isFinalApproval = action === 'Approuver' && role === 'Responsable Qualité'
+      const isFinalApproval = action === 'Approuver' && isDLVSStep
+      const validatorDisplayName = currentUser
+        ? `${currentUser.first_name || ""} ${currentUser.last_name || ""}`.trim() + (currentUser.fonction ? ` (${currentUser.fonction})` : "")
+        : role
 
       if (action === 'Rejeter') {
         newStatus = 'Rejeté'
       } else {
         if (role === 'Responsable Déchets') {
           newStatus = 'Validation Qualité'
-        } else if (role === 'Responsable Qualité') {
+        } else if (isDLVSStep) {
           newStatus = 'En attente exécution'
         }
       }
@@ -302,12 +333,13 @@ export default function DestructionDetailPage({ params }: { params?: any }) {
 
       const newValidation = {
         id: 'val-' + Date.now(),
-        role: role,
+        role: isDLVSStep ? 'DLVS' : role,
+        validator_name: validatorDisplayName,
         validation_date: nowIso,
         status: action === 'Approuver' ? 'Approuvé' : 'Rejeté',
         comments: isFinalApproval
-          ? 'Plan approuvé — Sortie automatique des lots du stock actif effectuée.'
-          : 'Validation réglementaire effectuée.'
+          ? `Plan approuvé par ${validatorDisplayName} — Sortie automatique des lots du stock actif effectuée.`
+          : `Validation réglementaire effectuée par ${validatorDisplayName}.`
       }
 
       // 1. Mise à jour locale et état React immédiat (0ms)
@@ -344,20 +376,20 @@ export default function DestructionDetailPage({ params }: { params?: any }) {
         }
       } catch (localErr) {}
 
-      // 2. Si approbation finale du plan (Responsable Qualité) -> Sortie automatique du stock + Historique !
+      // 2. Si approbation finale du plan (DLVS) -> Sortie automatique du stock + Historique !
       if (isFinalApproval) {
         const exitResult = await executeAutomaticStockExitForPlan({
           supabase,
           plan,
           items: safeItems,
           eventType: "approval",
-          actorName: `${role} — ABMeD`,
+          actorName: validatorDisplayName || "DLVS — ABMeD",
           certificateNumber: certNum,
           timestampIso: nowIso,
         })
 
         toast.success(
-          `Plan approuvé ! ${exitResult.exitedCount} lot(s) (${exitResult.totalWeight} Kg) ont été automatiquement sortis du stock actif et enregistrés dans l'historique.`
+          `Plan approuvé par la DLVS ! ${exitResult.exitedCount} lot(s) (${exitResult.totalWeight} Kg) ont été automatiquement sortis du stock actif et enregistrés dans l'historique.`
         )
       } else if (action === 'Rejeter') {
         // Libérer les lots dans le stock actif en cas de rejet
@@ -584,7 +616,9 @@ export default function DestructionDetailPage({ params }: { params?: any }) {
           <div>
             <h2 className="text-xl font-bold tracking-tight flex items-center gap-2">
               Plan de Destruction {plan.plan_number}
-              <Badge variant="outline" className="ml-2 bg-background">{plan.status}</Badge>
+              <Badge variant="outline" className="ml-2 bg-background">
+                {plan.status === 'Validation Qualité' ? 'Validation DLVS' : plan.status}
+              </Badge>
             </h2>
             <p className="text-muted-foreground text-xs">Détails et flux de validation (Principe des Quatre Yeux)</p>
           </div>
@@ -661,6 +695,16 @@ export default function DestructionDetailPage({ params }: { params?: any }) {
               <span className="text-[10px] text-muted-foreground block">
                 {plan.destruction_method}{planDestructor.representative ? ` • Resp : ${planDestructor.representative}` : ''}
               </span>
+            </div>
+          </div>
+
+          <div className="flex items-center gap-2">
+            <div className="p-2 rounded-lg bg-purple-50 dark:bg-purple-950/40 text-purple-700 dark:text-purple-400 border border-purple-200 dark:border-purple-800">
+              <User className="h-4 w-4" />
+            </div>
+            <div>
+              <span className="text-[10.5px] uppercase font-bold text-muted-foreground block">Initié par</span>
+              <span className="font-bold text-foreground">{planInitiator}</span>
             </div>
           </div>
 
@@ -790,27 +834,39 @@ export default function DestructionDetailPage({ params }: { params?: any }) {
                 )}
               </div>
 
-              {/* Etape 2: Resp Qualité */}
+              {/* Etape 2: Approbation DLVS */}
               <div className="relative pl-6 pb-6 border-l-2 border-muted">
                 <div className={`absolute -left-[9px] top-0 h-4 w-4 rounded-full border-2 bg-background ${isQualiteValidated ? 'border-emerald-500 bg-emerald-500' : (isRespDechetsValidated ? 'border-orange-500' : 'border-muted')}`}></div>
-                <h4 className="font-semibold text-sm leading-none">2. Approbation Qualité & Sortie Stock</h4>
+                <h4 className="font-semibold text-sm leading-none">2. Approbation DLVS &amp; Sortie Stock</h4>
                 <p className="text-xs text-muted-foreground mt-1 mb-2">
-                  Responsable Qualité (AQ) — L&apos;approbation déduit immédiatement ces lots du stock actif.
+                  DLVS (Direction / Responsable DLVS) — L&apos;approbation déduit immédiatement ces lots du stock actif.
                 </p>
                 
                 {isQualiteValidated ? (
                   <div className="space-y-1.5">
-                    <Badge className="bg-emerald-100 text-emerald-800 border-emerald-200"><CheckCircle2 className="mr-1 h-3 w-3" /> Approuvé &amp; Sorti du stock</Badge>
+                    <Badge className="bg-emerald-100 text-emerald-800 border-emerald-200"><CheckCircle2 className="mr-1 h-3 w-3" /> Approuvé par la DLVS &amp; Sorti du stock</Badge>
                     <p className="text-[11px] font-semibold text-emerald-700">
                       -{Math.round(totalPlanWeight * 10) / 10} Kg ({safeItems.length} lots) déduits du stock actif
                     </p>
                   </div>
                 ) : (
                   plan.status === 'Validation Qualité' && (
-                    <div className="flex gap-2">
-                      <Button size="sm" variant="outline" className="bg-emerald-50 hover:bg-emerald-100 text-emerald-700 border-emerald-200 cursor-pointer" onClick={() => handleValidation('Responsable Qualité', 'Approuver')} disabled={isProcessing}>Approuver &amp; Sortir du stock</Button>
-                      <Button size="sm" variant="outline" className="bg-red-50 hover:bg-red-100 text-red-700 border-red-200 cursor-pointer" onClick={() => handleValidation('Responsable Qualité', 'Rejeter')} disabled={isProcessing}>Rejeter</Button>
-                    </div>
+                    isDLVSUser ? (
+                      <div className="flex flex-wrap gap-2">
+                        <Button size="sm" variant="outline" className="bg-emerald-50 hover:bg-emerald-100 text-emerald-700 border-emerald-200 cursor-pointer font-semibold" onClick={() => handleValidation('DLVS', 'Approuver')} disabled={isProcessing}>Approuver (DLVS) &amp; Sortir du stock</Button>
+                        <Button size="sm" variant="outline" className="bg-red-50 hover:bg-red-100 text-red-700 border-red-200 cursor-pointer" onClick={() => handleValidation('DLVS', 'Rejeter')} disabled={isProcessing}>Rejeter</Button>
+                      </div>
+                    ) : (
+                      <div className="p-2.5 rounded-lg bg-purple-50 dark:bg-purple-950/30 border border-purple-200 dark:border-purple-800 text-[11px] text-purple-900 dark:text-purple-200 space-y-0.5">
+                        <p className="font-bold flex items-center gap-1.5">
+                          <Clock className="h-3.5 w-3.5 text-purple-700" />
+                          En attente de validation par la DLVS
+                        </p>
+                        <p className="text-[10.5px] text-purple-700 dark:text-purple-300">
+                          Cette étape est réservée au compte DLVS lors de sa connexion.
+                        </p>
+                      </div>
+                    )
                   )
                 )}
               </div>
@@ -853,6 +909,9 @@ export default function DestructionDetailPage({ params }: { params?: any }) {
                 <div>
                   <p className="font-semibold text-foreground">Création du plan {plan.plan_number}</p>
                   <p className="text-[11px] text-muted-foreground">
+                    Initié par <strong className="text-foreground">{planInitiator}</strong>
+                  </p>
+                  <p className="text-[11px] text-muted-foreground">
                     {safeFormatDate(plan.created_at)} • {safeItems.length} lot(s) ({Math.round(totalPlanWeight * 10) / 10} Kg)
                   </p>
                 </div>
@@ -875,12 +934,12 @@ export default function DestructionDetailPage({ params }: { params?: any }) {
                   <div className="h-2 w-2 rounded-full bg-emerald-600 mt-1.5 shrink-0" />
                   <div>
                     <p className="font-semibold text-emerald-800 dark:text-emerald-400">
-                      Approbation &amp; Sortie automatique du stock
+                      Approbation DLVS &amp; Sortie automatique du stock
                     </p>
                     <p className="text-[11px] text-muted-foreground">
                       {safeFormatDate(
                         plan.approved_at ||
-                        safeValidations.find((v: any) => v?.role === 'Responsable Qualité')?.validation_date ||
+                        safeValidations.find((v: any) => v?.role === 'DLVS' || v?.role === 'Responsable Qualité')?.validation_date ||
                         plan.execution_date ||
                         plan.updated_at
                       )} • -{Math.round(totalPlanWeight * 10) / 10} Kg déduits
@@ -983,17 +1042,16 @@ export default function DestructionDetailPage({ params }: { params?: any }) {
                 {/* CADRE 1 : STRUCTURE BÉNÉFICIAIRE */}
                 <div className="p-3 bg-slate-50 rounded-lg border border-slate-200 space-y-1">
                   <p className="text-[10px] font-bold text-slate-500 uppercase tracking-wider border-b border-slate-200 pb-1">
-                    1. Identification du Plan &amp; Structures Déposantes
+                    1. Identification du Plan &amp; Structure Déposante
                   </p>
                   <p className="pt-1">
-                    <span className="text-slate-500">Établissement(s) :</span>{" "}
+                    <span className="text-slate-500">Établissement :</span>{" "}
                     <strong className="text-slate-900">
-                      {selectedCertStructure === 'all' 
-                        ? (structuresInPlan.length > 0 ? structuresInPlan.join(', ') : 'Établissements Mandataires')
-                        : selectedCertStructure}
+                      {selectedCertStructure === 'all' ? 'ABMeD' : selectedCertStructure}
                     </strong>
                   </p>
                   <p><span className="text-slate-500">Réf. Plan ABMeD :</span> <span className="font-mono font-semibold">{plan.plan_number}</span></p>
+                  <p><span className="text-slate-500">Initié par :</span> <span className="font-semibold text-slate-900">{planInitiator}</span></p>
                   <p>
                     <span className="text-slate-500">Période planifiée :</span>{" "}
                     <span className="font-semibold">
