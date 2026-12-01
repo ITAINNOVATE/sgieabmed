@@ -597,16 +597,12 @@ export default function DestructionDetailPage({ params }: { params?: any }) {
           >
             <Download className="h-4 w-4" /> {plan.status === 'Exécuté' ? 'Certificat PDF' : 'Plan PDF'}
           </Button>
-          {plan.status === 'Exécuté' ? (
+          {plan.status === 'Exécuté' && (
             <Button 
               onClick={() => setShowCertificateModal(true)} 
               className="gap-2 cursor-pointer bg-[#1B5C2E] hover:bg-[#144723] text-white shadow-sm font-bold"
             >
               <Award className="h-4 w-4" /> Certificat de Destruction
-            </Button>
-          ) : (
-            <Button variant="outline" onClick={() => setShowCertificateModal(true)} className="gap-2 cursor-pointer font-semibold">
-              <Printer className="h-4 w-4" /> Document du Plan
             </Button>
           )}
           {plan.status !== 'Exécuté' && (
