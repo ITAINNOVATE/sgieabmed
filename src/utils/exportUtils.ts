@@ -574,6 +574,9 @@ export function exportDestructionCertificatePDF(certData: {
   certificate_number: string
   destruction_date: string
   plan_number: string
+  plan_status?: string
+  planned_period?: string
+  document_title?: string
   destruction_method?: string
   destruction_site?: string
   source_structure: string
@@ -581,6 +584,8 @@ export function exportDestructionCertificatePDF(certData: {
   city?: string
   supervisor_name?: string
   quality_manager_name?: string
+  destructor_structure?: string
+  destructor_representative?: string
   items: Array<{
     batch_number: string
     waste_type: string
@@ -591,74 +596,98 @@ export function exportDestructionCertificatePDF(certData: {
   }>
 }) {
   const doc = new jsPDF()
+  const isExecuted = certData.plan_status === "Exécuté" || (!certData.plan_status && certData.certificate_number?.startsWith("CERT-"))
+  const docTitle =
+    certData.document_title ||
+    (isExecuted
+      ? "CERTIFICAT OFFICIEL DE DESTRUCTION DE DÉCHETS PHARMACEUTIQUES"
+      : "PLAN & ORDRE OFFICIEL DE DESTRUCTION DE DÉCHETS PHARMACEUTIQUES")
+  const destructorStructure = certData.destructor_structure || certData.destruction_site || "Structure Agréée de Destruction"
+  const destructorRep = certData.destructor_representative || "Le Responsable / Représentant habilité"
 
   // En-tête officiel ABMed : Ministère de la Santé (gauche) & ABMeD (droite)
   drawOfficialDocumentHeader(
     doc,
-    "CERTIFICAT OFFICIEL DE DESTRUCTION DE DÉCHETS PHARMACEUTIQUES",
+    docTitle,
     "Direction de la Gestion des Déchets Pharmaceutiques (PSQIF)",
     certData.certificate_number ? `Réf : ${certData.certificate_number}` : undefined,
     certData.destruction_date || new Date().toLocaleDateString("fr-FR")
   )
 
-  // N° Certificat & Date
+  // N° Document & Date
   doc.setFontSize(9.5)
   doc.setTextColor(27, 92, 46)
   doc.setFont("helvetica", "bold")
-  doc.text(`CERTIFICAT N° : ${certData.certificate_number || 'CERT-DEST-2026-0001'}`, 14, 45)
+  doc.text(
+    `${isExecuted ? "CERTIFICAT" : "PLAN"} N° : ${certData.certificate_number || certData.plan_number || 'DES-2026-0001'}`,
+    14,
+    45
+  )
 
   doc.setFontSize(8.5)
   doc.setTextColor(100, 116, 139)
   doc.setFont("helvetica", "normal")
-  doc.text(`Date d'exécution : ${certData.destruction_date || new Date().toLocaleDateString('fr-FR')}`, 196, 45, { align: "right" })
+  doc.text(
+    `${isExecuted ? "Date d'exécution" : "Date d'édition"} : ${certData.destruction_date || new Date().toLocaleDateString('fr-FR')}`,
+    196,
+    45,
+    { align: "right" }
+  )
 
-  // Section 1 : Structure Bénéficiaire / Mandataire (Cadre gauche)
+  // Section 1 : Identification du Plan & Structures Déposantes (Cadre gauche)
   doc.setDrawColor(203, 213, 225)
   doc.setFillColor(248, 250, 252)
   doc.roundedRect(14, 52, 88, 46, 2, 2, "FD")
 
-  doc.setFontSize(9)
+  doc.setFontSize(8.5)
   doc.setTextColor(15, 23, 42)
   doc.setFont("helvetica", "bold")
-  doc.text("1. STRUCTURE BÉNÉFICIAIRE", 18, 59)
+  doc.text("1. PLAN & STRUCTURES DÉPOSANTES", 18, 59)
   doc.line(18, 61, 98, 61)
 
-  doc.setFontSize(8.5)
+  doc.setFontSize(8)
   doc.setFont("helvetica", "normal")
-  doc.text(`Établissement : ${certData.source_structure || 'Toutes structures concernées'}`, 18, 68)
-  doc.text(`Type : ${certData.source_type || 'Officine / Grossiste / Établissement'}`, 18, 74)
-  doc.text(`Localité : ${certData.city || 'Cotonou / Bénin'}`, 18, 80)
-  doc.text(`Réf. Dossier : ${certData.plan_number || 'DES-2026-0001'}`, 18, 86)
+  const truncStruct = (certData.source_structure || "Toutes structures concernées").slice(0, 42)
+  doc.text(`Établissement : ${truncStruct}`, 18, 68)
+  doc.text(`Réf. Plan ABMeD : ${certData.plan_number || 'DES-2026-0001'}`, 18, 74)
+  doc.text(`Période : ${certData.planned_period || certData.destruction_date || 'Non définie'}`, 18, 80)
+  doc.text(`Localité : ${certData.city || 'Cotonou / Bénin'}`, 18, 86)
+  doc.text(`Statut : ${certData.plan_status || (isExecuted ? 'Exécuté' : 'Approuvé')}`, 18, 92)
 
-  // Section 2 : Détails de l'Opération de Destruction (Cadre droit)
+  // Section 2 : Détails de l'Opération & Structure en charge (Cadre droit)
   doc.setDrawColor(203, 213, 225)
   doc.setFillColor(248, 250, 252)
   doc.roundedRect(108, 52, 88, 46, 2, 2, "FD")
 
-  doc.setFontSize(9)
+  doc.setFontSize(8.5)
   doc.setTextColor(15, 23, 42)
   doc.setFont("helvetica", "bold")
-  doc.text("2. DÉTAILS DE L'OPÉRATION", 112, 59)
+  doc.text("2. STRUCTURE & MODALITÉS DE DESTRUCTION", 112, 59)
   doc.line(112, 61, 192, 61)
 
-  doc.setFontSize(8.5)
+  doc.setFontSize(8)
   doc.setFont("helvetica", "normal")
-  doc.text(`Méthode : ${certData.destruction_method || 'Incinération haute température (>1200°C)'}`, 112, 68)
-  doc.text(`Site : ${certData.destruction_site || 'Centre d\'Incinération Agréé Cotonou'}`, 112, 74)
-  doc.text(`Supervision : Direction de la Gestion des Déchets`, 112, 80)
-  doc.text(`Validation : Double Contrôle Qualité (Quatre Yeux)`, 112, 86)
+  doc.text(`Structure : ${destructorStructure.slice(0, 42)}`, 112, 68)
+  doc.text(`Site : ${(certData.destruction_site || "Centre d'Incinération Agréé Cotonou").slice(0, 44)}`, 112, 74)
+  doc.text(`Méthode : ${(certData.destruction_method || 'Incinération haute température (>1200°C)').slice(0, 42)}`, 112, 80)
+  doc.text(`Resp. ABMeD : ${(certData.supervisor_name || 'Responsable Déchets ABMeD').slice(0, 40)}`, 112, 86)
+  doc.text(`Contrôle : Procédure à Quatre Yeux (ABMeD)`, 112, 92)
 
-  // Tableau des Déchets Détruits
+  // Tableau des Déchets
   doc.setFontSize(10)
   doc.setFont("helvetica", "bold")
   doc.setTextColor(15, 23, 42)
-  doc.text("3. INVENTAIRE DES LOTS DÉTRUITS", 14, 108)
+  doc.text(
+    isExecuted ? "3. INVENTAIRE DES LOTS DÉTRUITS" : "3. INVENTAIRE DES LOTS CONCERNÉS PAR LE PLAN",
+    14,
+    108
+  )
 
   const headers = [
     "N° Lot Déchet",
     "Classification / Désignation",
     "Récépissé Initial",
-    "Quantité Détruite"
+    "Poids du Lot (Kg)"
   ]
 
   const rows = (certData.items || []).map((item) => [
@@ -669,12 +698,12 @@ export function exportDestructionCertificatePDF(certData: {
   ])
 
   const totalQty = (certData.items || []).reduce((acc, i) => acc + (Number(i.quantity) || 0), 0)
-  if (certData.items && certData.items.length > 1) {
+  if (certData.items && certData.items.length > 0) {
     rows.push([
-      "TOTAL DÉTRUIT",
-      `${certData.items.length} lots neutralisés définitivement`,
+      "MASSE TOTALE",
+      `${certData.items.length} lot(s) concerné(s)`,
       "-",
-      `${totalQty.toFixed(2)} (Total)`
+      `${totalQty.toFixed(1)} Kg`
     ])
   }
 
@@ -694,54 +723,73 @@ export function exportDestructionCertificatePDF(certData: {
     margin: { left: 14, right: 14 }
   })
 
-  const currentY = (doc as any).lastAutoTable.finalY + 8
+  let currentY = (doc as any).lastAutoTable.finalY + 8
 
-  // Texte officiel d'attestation de destruction
+  // Saut de page automatique si espace insuffisant pour l'attestation + co-signatures (78mm requis)
+  if (currentY + 78 > 282) {
+    doc.addPage()
+    currentY = 20
+  }
+
+  // Texte officiel d'attestation / engagement conjoint
   doc.setFillColor(241, 245, 249)
-  doc.roundedRect(14, currentY, 182, 26, 2, 2, "F")
+  doc.roundedRect(14, currentY, 182, 24, 2, 2, "F")
   doc.setFontSize(7.5)
   doc.setFont("helvetica", "italic")
   doc.setTextColor(51, 65, 85)
-  const attestationText = 
-    "CERTIFICATION LÉGALE DE DESTRUCTION DÉFINITIVE : L'Agence Béninoise du Médicament (ABMed) certifie par la présente que les produits " +
-    "et déchets pharmaceutiques détaillés ci-dessus, remis par la structure susmentionnée, ont été intégralement, définitivement et irréversiblement détruits " +
-    "conformément aux directives nationales de santé publique et aux normes environnementales applicables. Ces produits ont été radiés des registres et stocks. " +
-    "Le présent certificat est délivré à la structure mandataire pour servir et valoir ce que de droit."
+  const attestationText = isExecuted
+    ? "CERTIFICATION LÉGALE DE DESTRUCTION DÉFINITIVE : L'Agence Béninoise du Médicament et des Autres Produits de Santé (ABMeD) et la structure en charge de la destruction certifient conjointement que les déchets pharmaceutiques détaillés ci-dessus ont été intégralement, définitivement et irréversiblement détruits conformément aux normes sanitaires et environnementales en vigueur. Ces lots sont définitivement sortis et radiés des stocks."
+    : "ENGAGEMENT CONJOINT DE DESTRUCTION RÉGLEMENTAIRE : L'Agence Béninoise du Médicament et des Autres Produits de Santé (ABMeD) et la structure agréée en charge de la destruction approuvent le présent plan de destruction. Dès approbation officielle, les lots listés sortent automatiquement du stock actif pour prise en charge et neutralisation conforme aux normes sanitaires et environnementales en vigueur."
   doc.text(doc.splitTextToSize(attestationText, 174), 18, currentY + 6)
 
-  // Blocs de Signatures
-  const sigY = currentY + 32
+  // DOUBLE BLOC DE CO-SIGNATURES : RESPONSABLE ABMeD & RESPONSABLE STRUCTURE DE DESTRUCTION
+  const sigY = currentY + 30
 
-  // Signature Resp Déchets
+  // Co-signature Gauche : Responsable ABMeD
   doc.setDrawColor(148, 163, 184)
-  doc.roundedRect(14, sigY, 86, 38, 2, 2, "D")
-  doc.setFontSize(8.5)
+  doc.setLineWidth(0.35)
+  doc.roundedRect(14, sigY, 86, 42, 2, 2, "D")
+  doc.setFontSize(8)
+  doc.setFont("helvetica", "bold")
+  doc.setTextColor(27, 92, 46)
+  doc.text("POUR L'ABMeD — LE RESPONSABLE DÉSIGNÉ", 18, sigY + 7)
+  doc.setFontSize(7.5)
+  doc.setTextColor(15, 23, 42)
+  doc.setFont("helvetica", "normal")
+  doc.text(`Nom : ${(certData.supervisor_name || 'Responsable ABMeD').slice(0, 38)}`, 18, sigY + 13.5)
+  doc.setTextColor(100, 116, 139)
+  doc.text("Agence Béninoise du Médicament (ABMeD)", 18, sigY + 19)
+  doc.setDrawColor(203, 213, 225)
+  doc.line(18, sigY + 33, 96, sigY + 33)
+  doc.setFontSize(7)
+  doc.text("Signature & Cachet ABMeD          Date : ..../..../......", 18, sigY + 38)
+
+  // Co-signature Droite : Responsable de la structure qui s'occupe de la destruction
+  doc.setDrawColor(148, 163, 184)
+  doc.roundedRect(110, sigY, 86, 42, 2, 2, "D")
+  doc.setFontSize(7.8)
   doc.setFont("helvetica", "bold")
   doc.setTextColor(15, 23, 42)
-  doc.text("LE RESPONSABLE GESTION DES DÉCHETS", 18, sigY + 7)
+  doc.text("POUR LA STRUCTURE DE DESTRUCTION", 114, sigY + 7)
   doc.setFontSize(7.5)
   doc.setFont("helvetica", "normal")
-  doc.text(`Nom : ${certData.supervisor_name || 'Admin EGED'}`, 18, sigY + 14)
-  doc.text("Direction de la Gestion des Déchets - ABMed", 18, sigY + 20)
-  doc.text("Signature & Cachet officiel :", 18, sigY + 26)
-
-  // Signature Resp Qualité / Direction
-  doc.roundedRect(110, sigY, 86, 38, 2, 2, "D")
-  doc.setFontSize(8.5)
-  doc.setFont("helvetica", "bold")
-  doc.text("LE RESPONSABLE ASSURANCE QUALITÉ", 114, sigY + 7)
-  doc.setFontSize(7.5)
-  doc.setFont("helvetica", "normal")
-  doc.text(`Nom : ${certData.quality_manager_name || 'Dr. Christian KOSSOU'}`, 114, sigY + 14)
-  doc.text("Direction de l'Assurance Qualité - ABMed", 114, sigY + 20)
-  doc.text("Signature & Visa de conformité :", 114, sigY + 26)
+  doc.text(`Responsable : ${destructorRep.slice(0, 34)}`, 114, sigY + 13.5)
+  doc.setTextColor(100, 116, 139)
+  doc.text(`Structure : ${destructorStructure.slice(0, 36)}`, 114, sigY + 19)
+  doc.setDrawColor(203, 213, 225)
+  doc.line(114, sigY + 33, 192, sigY + 33)
+  doc.setFontSize(7)
+  doc.text("Signature & Cachet structure     Date : ..../..../......", 114, sigY + 38)
 
   // Pied de page
   doc.setFontSize(7)
   doc.setTextColor(148, 163, 184)
-  doc.text("Document officiel délivré par le Système de Gestion de l'Échantillothèque et des Déchets (eGED - ABMed) — République du Bénin", 14, 290)
+  doc.text("Document officiel délivré par le Système de Gestion de l'Échantillothèque et des Déchets (eGED - ABMeD) — République du Bénin", 14, 290)
 
-  doc.save(`${certData.certificate_number || 'certificat-destruction'}.pdf`)
+  const fileSlug = isExecuted
+    ? (certData.certificate_number || `certificat-destruction-${certData.plan_number}`)
+    : `plan-destruction-${certData.plan_number || 'ABMeD'}`
+  doc.save(`${fileSlug}.pdf`)
 }
 
 // 7. Export Waste Inventory Report PDF (Procès-Verbal de Contrôle & Inventaire Déchets)

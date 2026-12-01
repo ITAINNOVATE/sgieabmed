@@ -23,7 +23,13 @@ import {
 import { createClient } from "@/utils/supabase/client"
 import { broadcastDataMutation } from "@/utils/realtimeBus"
 import { recordAuditLog } from "@/app/dashboard/admin/adminMockData"
-import { extractPlanDates } from "../DestructionsClient"
+import {
+  extractPlanDates,
+  extractPlanDestructor,
+  cleanPlanObservations,
+  encodePlanObservations,
+  chunkArray,
+} from "@/utils/destructionHelpers"
 
 const formSchema = z.object({
   plan_number: z.string().min(1, "N° de plan requis"),
@@ -31,7 +37,9 @@ const formSchema = z.object({
   planned_end_date: z.string().min(1, "Date de fin requise"),
   destruction_method: z.string().min(1, "Méthode requise"),
   destruction_site: z.string().min(1, "Site requis"),
-  supervisor_name: z.string().min(1, "Superviseur requis"),
+  supervisor_name: z.string().min(1, "Responsable ABMeD requis"),
+  destructor_structure: z.string().min(1, "Structure en charge de la destruction requise"),
+  destructor_representative: z.string().optional(),
   observations: z.string().optional(),
   selected_batches: z.array(z.string()).min(1, "Veuillez sélectionner au moins un lot de déchets à détruire"),
 }).refine((data) => {
@@ -70,7 +78,9 @@ function DestructionPlanFormContent() {
       planned_end_date: defaultEndDate,
       destruction_method: "Incinération haute température (>1200°C)",
       destruction_site: "Centre d'Incinération Agréé Cotonou",
-      supervisor_name: "Admin EGED (Responsable Déchets ABMed)",
+      supervisor_name: "Admin EGED (Responsable Déchets ABMeD)",
+      destructor_structure: "Centre d'Incinération Agréé",
+      destructor_representative: "",
       observations: "",
       selected_batches: [],
     },
@@ -155,10 +165,8 @@ function DestructionPlanFormContent() {
           })
         }
 
-        let cleanObs = targetPlan.observations || ""
-        if (cleanObs.startsWith("[PERIODE:")) {
-          cleanObs = cleanObs.replace(/^\[PERIODE:[^\]]+\]\s*/, "")
-        }
+        const cleanObs = cleanPlanObservations(targetPlan.observations)
+        const destructor = extractPlanDestructor(targetPlan)
 
         form.reset({
           plan_number: targetPlan.plan_number,
@@ -166,7 +174,9 @@ function DestructionPlanFormContent() {
           planned_end_date: dates.endDate || dates.startDate || defaultEndDate,
           destruction_method: targetPlan.destruction_method || "Incinération haute température (>1200°C)",
           destruction_site: targetPlan.destruction_site || "Centre d'Incinération Agréé Cotonou",
-          supervisor_name: targetPlan.supervisor_name || "Admin EGED (Responsable Déchets ABMed)",
+          supervisor_name: targetPlan.supervisor_name || "Admin EGED (Responsable Déchets ABMeD)",
+          destructor_structure: destructor.structure,
+          destructor_representative: destructor.representative,
           observations: cleanObs,
           selected_batches: batchIds,
         })
@@ -257,6 +267,14 @@ function DestructionPlanFormContent() {
 
       const totalPlanWeight = selectedItems.reduce((acc, it) => acc + (Number(it.quantity) || 0), 0)
 
+      const encodedObservations = encodePlanObservations({
+        startDate: values.planned_start_date,
+        endDate: values.planned_end_date,
+        destructorStructure: values.destructor_structure,
+        destructorRepresentative: values.destructor_representative,
+        userObservations: values.observations,
+      })
+
       const savedPlan = {
         id: planIdToUse,
         plan_number: values.plan_number,
@@ -266,7 +284,9 @@ function DestructionPlanFormContent() {
         destruction_method: values.destruction_method,
         destruction_site: values.destruction_site,
         supervisor_name: values.supervisor_name,
-        observations: values.observations || "",
+        destructor_structure: values.destructor_structure,
+        destructor_representative: values.destructor_representative || "",
+        observations: encodedObservations,
         execution_date: existingPlan?.execution_date || null,
         status: isEditMode ? (existingPlan?.status || "En préparation") : "En préparation",
         created_at: existingPlan?.created_at || new Date().toISOString(),
@@ -305,7 +325,7 @@ function DestructionPlanFormContent() {
         console.warn("Erreur sauvegarde locale plan de destruction:", localErr)
       }
 
-      // 2. Synchronisation Supabase en tâche de fond
+      // 2. Synchronisation Supabase en tâche de fond (découpée par lots de 100 pour supporter 1000+ lots)
       const selectedBatchNumbers = selectedItems.map(it => it.waste_batch.batch_number).filter(Boolean)
       const cloudPayload: any = {
         id: planIdToUse,
@@ -314,22 +334,23 @@ function DestructionPlanFormContent() {
         destruction_method: values.destruction_method,
         destruction_site: values.destruction_site,
         supervisor_name: values.supervisor_name,
-        observations: `[PERIODE:${values.planned_start_date}__${values.planned_end_date}] ${values.observations || ''}`.trim(),
+        observations: encodedObservations,
         status: isEditMode ? (existingPlan?.status || "En préparation") : "En préparation",
         items_data: selectedItems,
       }
 
+      const batchChunks = chunkArray(selectedBatchNumbers, 100)
       const syncPromise = Promise.all([
         supabase.from("destruction_plans").upsert(cloudPayload, { onConflict: "plan_number" }),
-        selectedBatchNumbers.length > 0
-          ? supabase
-              .from("waste_batches")
-              .update({
-                status: "En attente de destruction",
-                destruction_plan_ref: values.plan_number,
-              })
-              .in("batch_number", selectedBatchNumbers)
-          : Promise.resolve(),
+        ...batchChunks.map((chunk) =>
+          supabase
+            .from("waste_batches")
+            .update({
+              status: "En attente de destruction",
+              destruction_plan_ref: values.plan_number,
+            })
+            .in("batch_number", chunk)
+        ),
       ]).catch((remoteErr) => {
         console.warn("Échec synchronisation Supabase destruction_plans:", remoteErr)
       })
@@ -485,13 +506,29 @@ function DestructionPlanFormContent() {
 
               <FormField control={form.control} name="supervisor_name" render={({ field }) => (
                 <FormItem>
-                  <FormLabel className="text-xs font-semibold">Agent Superviseur ABMed</FormLabel>
-                  <FormControl><Input {...field} className="h-9 text-xs bg-background" /></FormControl>
+                  <FormLabel className="text-xs font-semibold">Responsable ABMeD (Co-signataire) <span className="text-red-500">*</span></FormLabel>
+                  <FormControl><Input {...field} placeholder="Nom & Fonction du responsable ABMeD" className="h-9 text-xs bg-background" /></FormControl>
                   <FormMessage />
                 </FormItem>
               )} />
 
-              <div className="sm:col-span-2 lg:col-span-3">
+              <FormField control={form.control} name="destructor_structure" render={({ field }) => (
+                <FormItem>
+                  <FormLabel className="text-xs font-semibold">Structure en charge de la destruction <span className="text-red-500">*</span></FormLabel>
+                  <FormControl><Input {...field} placeholder="Ex: Société / Centre agréé de destruction" className="h-9 text-xs bg-background" /></FormControl>
+                  <FormMessage />
+                </FormItem>
+              )} />
+
+              <FormField control={form.control} name="destructor_representative" render={({ field }) => (
+                <FormItem>
+                  <FormLabel className="text-xs font-semibold">Responsable structure destruction (Co-signataire)</FormLabel>
+                  <FormControl><Input {...field} placeholder="Nom & Prénom du représentant habilité" className="h-9 text-xs bg-background" /></FormControl>
+                  <FormMessage />
+                </FormItem>
+              )} />
+
+              <div className="sm:col-span-2 lg:col-span-1">
                 <FormField control={form.control} name="observations" render={({ field }) => (
                   <FormItem>
                     <FormLabel className="text-xs font-semibold">Remarques & Conditions Particulières</FormLabel>

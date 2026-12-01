@@ -12,6 +12,7 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } f
 import { ArrowRightLeft, ArrowUpRight, ArrowDownRight, Flame, Search, Trash2, Eye, Printer, FileText, CheckCircle2, ShieldCheck, Building2 } from "lucide-react"
 import { createClient } from "@/utils/supabase/client"
 import { useRealtimeSync } from "@/hooks/useRealtimeSync"
+import { isPlanApprovedOrExecuted, extractPlanDestructor } from "@/utils/destructionHelpers"
 
 const MOCK_WASTE_MOVEMENTS: any[] = []
 
@@ -93,6 +94,64 @@ export default function WasteMovementsPage() {
           })
         }
       })
+
+      // 2b. Charger les plans de destruction approuvés / exécutés pour garantir la visibilité des sorties de stock
+      try {
+        const allPlans: any[] = []
+        try {
+          const lp = JSON.parse(localStorage.getItem('destruction_plans_custom_v1') || '[]')
+          if (Array.isArray(lp)) allPlans.push(...lp)
+        } catch (e) {}
+
+        try {
+          const supabase = createClient()
+          const { data: rp } = await supabase.from('destruction_plans').select('*')
+          if (rp && rp.length > 0) {
+            rp.forEach((p: any) => {
+              if (!allPlans.some((x) => x.plan_number === p.plan_number)) {
+                allPlans.push(p)
+              }
+            })
+          }
+        } catch (e) {}
+
+        allPlans.forEach((plan: any) => {
+          if (!isPlanApprovedOrExecuted(plan.status)) return
+          const cleanRef = String(plan.plan_number || plan.id || 'PLAN').replace(/[^A-Za-z0-9-]/g, '')
+          const isExec = plan.status === 'Exécuté' || plan.status === 'Archivé'
+          const mvtNum = isExec ? `MVT-DEST-${cleanRef}` : `MVT-APPR-${cleanRef}`
+          if (!dynamicMovements.some((dm) => dm.mvt_number === mvtNum)) {
+            const pItems = Array.isArray(plan.items) && plan.items.length > 0 ? plan.items : (Array.isArray(plan.items_data) ? plan.items_data : [])
+            const pWeight = Number(plan.total_weight) > 0
+              ? Number(plan.total_weight)
+              : pItems.reduce((s: number, it: any) => s + (Number(it?.quantity ?? it?.waste_batch?.quantity ?? 0) || 0), 0)
+            const destructor = extractPlanDestructor(plan)
+
+            dynamicMovements.push({
+              id: `plan-mvt-${cleanRef}`,
+              mvt_number: mvtNum,
+              date: plan.execution_date || plan.approved_at || plan.updated_at || plan.created_at || new Date().toISOString(),
+              type: isExec ? 'Destruction effectuée' : 'Sortie pour Incinération',
+              batch: `${plan.plan_number} (${pItems.length} lot${pItems.length > 1 ? 's' : ''})`,
+              waste_type: isExec
+                ? `Plan de destruction exécuté (${pItems.length} lots)`
+                : `Plan approuvé — Sortie automatique du stock (${pItems.length} lots)`,
+              commercial_name: destructor.structure,
+              quantity: `${Math.round(pWeight * 10) / 10} Kg`,
+              operator: plan.supervisor_name || 'Responsable ABMeD',
+              origin: 'Stock Actif Déchets ABMeD',
+              destination: destructor.structure,
+              signature_hash: `SIG-${cleanRef}`,
+              certificate_number: plan.certificate_number || plan.plan_number,
+              reception_number: plan.plan_number,
+              source_structure: 'Plan consolidé',
+              observations: isExec
+                ? `Destruction définitive exécutée pour le plan ${plan.plan_number} (${Math.round(pWeight * 10) / 10} Kg).`
+                : `Plan ${plan.plan_number} approuvé. Sortie automatique de ${Math.round(pWeight * 10) / 10} Kg du stock actif.`,
+            })
+          }
+        })
+      } catch (e) {}
 
       // 3. Charger d'éventuels mouvements manuels personnalisés
       try {

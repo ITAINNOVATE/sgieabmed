@@ -4,7 +4,7 @@ import { useState, useEffect, useRef } from "react"
 import Link from "next/link"
 import { 
   Plus, Flame, Search, Eye, MoreHorizontal, CheckCircle2, 
-  AlertTriangle, ShieldCheck, Pencil, Trash2, Calendar
+  AlertTriangle, ShieldCheck, Pencil, Trash2, Calendar, History
 } from "lucide-react"
 
 import { Button } from "@/components/ui/button"
@@ -19,6 +19,7 @@ import { broadcastDataMutation } from "@/utils/realtimeBus"
 import { recordAuditLog } from "@/app/dashboard/admin/adminMockData"
 import { toast } from "sonner"
 import "@/utils/waste-locations"
+import { extractPlanDates as extractPlanDatesHelper, isPlanApprovedOrExecuted } from "@/utils/destructionHelpers"
 
 export function safeFormatDate(dateVal: any, fallback = "—"): string {
   if (!dateVal) return fallback
@@ -31,31 +32,7 @@ export function safeFormatDate(dateVal: any, fallback = "—"): string {
   }
 }
 
-export function extractPlanDates(plan: any): { startDate: string; endDate: string; isPeriod: boolean } {
-  if (plan.planned_start_date && plan.planned_end_date) {
-    return {
-      startDate: plan.planned_start_date,
-      endDate: plan.planned_end_date,
-      isPeriod: plan.planned_start_date !== plan.planned_end_date
-    }
-  }
-  if (plan.observations && typeof plan.observations === "string" && plan.observations.startsWith("[PERIODE:")) {
-    const match = plan.observations.match(/^\[PERIODE:([^_]+)__([^\]]+)\]/)
-    if (match) {
-      return {
-        startDate: match[1],
-        endDate: match[2],
-        isPeriod: match[1] !== match[2]
-      }
-    }
-  }
-  const single = plan.planned_date || plan.created_at?.slice(0, 10) || ""
-  return {
-    startDate: single,
-    endDate: single,
-    isPeriod: false
-  }
-}
+export const extractPlanDates = extractPlanDatesHelper
 
 export default function DestructionsClient({ initialPlans }: { initialPlans: any[] }) {
   const [searchTerm, setSearchTerm] = useState("")
@@ -232,8 +209,9 @@ export default function DestructionsClient({ initialPlans }: { initialPlans: any
       case 'En préparation': return <Badge className="bg-blue-100 text-blue-800 text-[10px]">{status}</Badge>
       case 'Validation Responsable': return <Badge className="bg-amber-100 text-amber-800 text-[10px]">{status}</Badge>
       case 'Validation Qualité': return <Badge className="bg-purple-100 text-purple-800 text-[10px]">{status}</Badge>
-      case 'En attente exécution': return <Badge className="bg-amber-100 text-amber-800 text-[10px]">{status}</Badge>
-      case 'Exécuté': return <Badge className="bg-emerald-100 text-emerald-800 text-[10px]">{status}</Badge>
+      case 'En attente exécution': return <Badge className="bg-emerald-100 text-emerald-800 border border-emerald-200 text-[10px]">Approuvé (Sorti du stock)</Badge>
+      case 'Exécuté': return <Badge className="bg-[#1B5C2E] text-white text-[10px]">Exécuté &amp; Certifié</Badge>
+      case 'Rejeté': return <Badge className="bg-red-100 text-red-800 text-[10px]">{status}</Badge>
       case 'Archivé': return <Badge className="bg-gray-100 text-gray-800 text-[10px]">{status}</Badge>
       default: return <Badge className="text-[10px]">{status}</Badge>
     }
@@ -250,14 +228,21 @@ export default function DestructionsClient({ initialPlans }: { initialPlans: any
             Plans de Destruction des Déchets
           </h2>
           <p className="text-muted-foreground text-xs">
-            Planification par période, procédures et validation réglementaire des opérations de destruction à quatre yeux.
+            Planification par période, approbation à quatre yeux, sortie automatique du stock et historique réglementaire.
           </p>
         </div>
-        <Button size="sm" className="bg-red-600 hover:bg-red-700 text-white shadow-2xs text-xs font-bold gap-1.5 h-8 px-3 border-0 cursor-pointer" asChild>
-          <Link href="/dashboard/destructions/new">
-            <Plus className="h-3.5 w-3.5" /> Nouveau Plan
-          </Link>
-        </Button>
+        <div className="flex items-center gap-2">
+          <Button size="sm" variant="outline" className="text-xs font-bold gap-1.5 h-8 px-3 cursor-pointer" asChild>
+            <Link href="/dashboard/waste/movements">
+              <History className="h-3.5 w-3.5 text-[#1B5C2E]" /> Historique des sorties
+            </Link>
+          </Button>
+          <Button size="sm" className="bg-red-600 hover:bg-red-700 text-white shadow-2xs text-xs font-bold gap-1.5 h-8 px-3 border-0 cursor-pointer" asChild>
+            <Link href="/dashboard/destructions/new">
+              <Plus className="h-3.5 w-3.5" /> Nouveau Plan
+            </Link>
+          </Button>
+        </div>
       </div>
 
       {/* KPIS DESTRUCTION (3 CARTES COMPACTES) */}
@@ -266,31 +251,39 @@ export default function DestructionsClient({ initialPlans }: { initialPlans: any
           <CardContent className="p-3 flex items-center gap-3">
             <div className="p-2 bg-amber-500/10 text-amber-600 rounded-lg"><AlertTriangle className="h-4 w-4" /></div>
             <div>
-              <p className="text-[9.5px] font-bold uppercase tracking-wider text-muted-foreground">Destructions en attente / initiées</p>
+              <p className="text-[9.5px] font-bold uppercase tracking-wider text-muted-foreground">En préparation / Validation</p>
               <h3 className="text-xl font-black text-foreground">
-                {plansList.filter(p => !p.status || ['En préparation', 'Validation Responsable', 'Validation Qualité', 'En attente exécution'].includes(p.status)).length}
+                {plansList.filter(p => !p.status || ['En préparation', 'Validation Responsable', 'Validation Qualité'].includes(p.status)).length}
               </h3>
             </div>
           </CardContent>
         </Card>
         <Card className="shadow-2xs border border-border/70 rounded-xl bg-card">
           <CardContent className="p-3 flex items-center gap-3">
-            <div className="p-2 bg-blue-500/10 text-blue-600 rounded-lg"><ShieldCheck className="h-4 w-4" /></div>
+            <div className="p-2 bg-emerald-500/10 text-emerald-700 rounded-lg"><ShieldCheck className="h-4 w-4" /></div>
             <div>
-              <p className="text-[9.5px] font-bold uppercase tracking-wider text-muted-foreground">En cours d'approbation</p>
-              <h3 className="text-xl font-black text-foreground">
-                {plansList.filter(p => ['Validation Responsable', 'Validation Qualité', 'En attente exécution'].includes(p.status)).length}
+              <p className="text-[9.5px] font-bold uppercase tracking-wider text-muted-foreground">Plans Approuvés (Stock déduit)</p>
+              <h3 className="text-xl font-black text-emerald-700">
+                {plansList.filter(p => isPlanApprovedOrExecuted(p.status)).length}
               </h3>
             </div>
           </CardContent>
         </Card>
         <Card className="shadow-2xs border border-border/70 rounded-xl bg-card">
           <CardContent className="p-3 flex items-center gap-3">
-            <div className="p-2 bg-emerald-500/10 text-emerald-600 rounded-lg"><CheckCircle2 className="h-4 w-4" /></div>
+            <div className="p-2 bg-red-500/10 text-red-600 rounded-lg"><CheckCircle2 className="h-4 w-4" /></div>
             <div>
-              <p className="text-[9.5px] font-bold uppercase tracking-wider text-muted-foreground">Destructions exécutées</p>
+              <p className="text-[9.5px] font-bold uppercase tracking-wider text-muted-foreground">Masse Totale Sortie / Détruite</p>
               <h3 className="text-xl font-black text-foreground">
-                {plansList.filter(p => p.status === 'Exécuté' || p.status === 'Archivé').length}
+                {Math.round(
+                  plansList
+                    .filter(p => isPlanApprovedOrExecuted(p.status))
+                    .reduce((acc, p) => {
+                      if (Number(p.total_weight) > 0) return acc + Number(p.total_weight)
+                      const items = Array.isArray(p.items) && p.items.length > 0 ? p.items : (Array.isArray(p.items_data) ? p.items_data : [])
+                      return acc + items.reduce((s: number, it: any) => s + (Number(it?.quantity ?? it?.waste_batch?.quantity ?? 0) || 0), 0)
+                    }, 0) * 10
+                ) / 10} <span className="text-xs font-normal text-muted-foreground">Kg</span>
               </h3>
             </div>
           </CardContent>

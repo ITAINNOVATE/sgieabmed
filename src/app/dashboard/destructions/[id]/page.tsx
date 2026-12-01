@@ -7,7 +7,7 @@ import { toast } from "sonner"
 import { 
   ArrowLeft, CheckCircle2, XCircle, Flame, ShieldCheck, Printer, 
   Download, Clock, Building2, FileText, Award, Check, Trash2,
-  Pencil, Calendar
+  Pencil, Calendar, History
 } from "lucide-react"
 
 import { Button } from "@/components/ui/button"
@@ -23,7 +23,13 @@ import { OfficialAttestationHeader } from "@/components/OfficialAttestationHeade
 import { useRealtimeSync } from "@/hooks/useRealtimeSync"
 import { broadcastDataMutation } from "@/utils/realtimeBus"
 import { recordAuditLog } from "@/app/dashboard/admin/adminMockData"
-import { extractPlanDates } from "../DestructionsClient"
+import {
+  extractPlanDates,
+  extractPlanDestructor,
+  isPlanApprovedOrExecuted,
+  executeAutomaticStockExitForPlan,
+  chunkArray,
+} from "@/utils/destructionHelpers"
 
 const MOCK_DESTRUCTION_PLANS_DETAILS: Record<string, any> = {}
 
@@ -100,13 +106,18 @@ export default function DestructionDetailPage({ params }: { params?: any }) {
     return Array.from(set)
   }, [safeItems])
 
-  const isRespDechetsValidated = safeValidations.some((v: any) => v?.role === 'Responsable Déchets' && v?.status === 'Approuvé')
-  const isQualiteValidated = safeValidations.some((v: any) => v?.role === 'Responsable Qualité' && v?.status === 'Approuvé')
+  const isRespDechetsValidated = safeValidations.some((v: any) => v?.role === 'Responsable Déchets' && v?.status === 'Approuvé') || ['Validation Qualité', 'En attente exécution', 'Exécuté', 'Archivé'].includes(plan?.status)
+  const isQualiteValidated = safeValidations.some((v: any) => v?.role === 'Responsable Qualité' && v?.status === 'Approuvé') || ['En attente exécution', 'Exécuté', 'Archivé'].includes(plan?.status)
+  const isPlanApproved = isPlanApprovedOrExecuted(plan?.status)
   const planDates = useMemo(() => (plan ? extractPlanDates(plan) : { startDate: "", endDate: "", isPeriod: false }), [plan])
+  const planDestructor = useMemo(() => (plan ? extractPlanDestructor(plan) : { structure: "", representative: "" }), [plan])
 
   const handleDownloadCertificatePdf = () => {
     if (!plan) return
-    const certNum = plan.certificate_number || `CERT-DEST-${new Date().getFullYear()}-${plan.plan_number?.replace("DES-", "") || "001"}`
+    const isExecuted = plan.status === 'Exécuté'
+    const certNum = plan.certificate_number || (isExecuted
+      ? `CERT-DEST-${new Date().getFullYear()}-${plan.plan_number?.replace("DES-", "") || "001"}`
+      : plan.plan_number)
     const rawItems = safeItems
     const itemsToCertify = selectedCertStructure === "all"
       ? rawItems
@@ -116,17 +127,27 @@ export default function DestructionDetailPage({ params }: { params?: any }) {
       ? (structuresInPlan.length > 0 ? structuresInPlan.join(", ") : "Toutes structures bénéficiaires")
       : selectedCertStructure
 
+    const plannedPeriodLabel = planDates.isPeriod
+      ? `Du ${safeFormatDate(planDates.startDate)} au ${safeFormatDate(planDates.endDate)}`
+      : (planDates.startDate ? `Le ${safeFormatDate(planDates.startDate)}` : "Non définie")
+
     exportDestructionCertificatePDF({
       certificate_number: certNum,
-      destruction_date: safeFormatDate(plan.execution_date || new Date()),
+      destruction_date: safeFormatDate(plan.execution_date || plan.approved_at || new Date()),
       plan_number: plan.plan_number,
+      plan_status: plan.status,
+      planned_period: plannedPeriodLabel,
+      document_title: isExecuted
+        ? "CERTIFICAT OFFICIEL DE DESTRUCTION DE DÉCHETS PHARMACEUTIQUES"
+        : "PLAN & ORDRE OFFICIEL DE DESTRUCTION DE DÉCHETS PHARMACEUTIQUES",
       destruction_method: plan.destruction_method || "Incinération haute température (>1200°C)",
       destruction_site: plan.destruction_site || "Centre d'Incinération Agréé Cotonou",
       source_structure: structureName,
       source_type: "Officine / Grossiste / Établissement de Santé",
       city: "Cotonou",
-      supervisor_name: plan.supervisor_name || "Admin EGED (Resp. Déchets ABMed)",
-      quality_manager_name: "Dr. Christian KOSSOU (Resp. Assurance Qualité)",
+      supervisor_name: plan.supervisor_name || "Responsable Déchets — ABMeD",
+      destructor_structure: planDestructor.structure,
+      destructor_representative: planDestructor.representative,
       items: itemsToCertify.map((it: any) => {
         const b = it?.waste_batch || it || {}
         return {
@@ -139,7 +160,11 @@ export default function DestructionDetailPage({ params }: { params?: any }) {
         }
       }),
     })
-    toast.success("Certificat officiel de destruction téléchargé en PDF !")
+    toast.success(
+      isExecuted
+        ? "Certificat officiel de destruction téléchargé en PDF !"
+        : "Document officiel du plan de destruction téléchargé en PDF !"
+    )
   }
 
   const fetchPlan = useCallback(async () => {
@@ -256,7 +281,10 @@ export default function DestructionDetailPage({ params }: { params?: any }) {
   const handleValidation = async (role: string, action: 'Approuver' | 'Rejeter') => {
     setIsProcessing(true)
     try {
+      const nowIso = new Date().toISOString()
       let newStatus = plan.status
+      const isFinalApproval = action === 'Approuver' && role === 'Responsable Qualité'
+
       if (action === 'Rejeter') {
         newStatus = 'Rejeté'
       } else {
@@ -267,24 +295,30 @@ export default function DestructionDetailPage({ params }: { params?: any }) {
         }
       }
 
+      const certNum =
+        plan.certificate_number ||
+        `CERT-DEST-${new Date().getFullYear()}-${plan.plan_number?.replace("DES-", "") || Math.floor(1000 + Math.random() * 9000)}`
+
       const newValidation = {
         id: 'val-' + Date.now(),
         role: role,
-        validation_date: new Date().toISOString(),
+        validation_date: nowIso,
         status: action === 'Approuver' ? 'Approuvé' : 'Rejeté',
-        comments: 'Validation réglementaire effectuée.'
+        comments: isFinalApproval
+          ? 'Plan approuvé — Sortie automatique des lots du stock actif effectuée.'
+          : 'Validation réglementaire effectuée.'
       }
 
       // 1. Mise à jour locale et état React immédiat (0ms)
       setPlan((prev: any) => ({
         ...prev,
         status: newStatus,
+        ...(isFinalApproval ? { approved_at: nowIso, certificate_number: certNum } : {}),
         validations: [
           ...(prev?.validations?.filter((v: any) => v.role !== role) || []),
           newValidation
         ]
       }))
-      toast.success(`Validation enregistrée : ${action}`)
 
       try {
         const stored = localStorage.getItem('destruction_plans_custom_v1')
@@ -296,6 +330,7 @@ export default function DestructionDetailPage({ params }: { params?: any }) {
               return {
                 ...p,
                 status: newStatus,
+                ...(isFinalApproval ? { approved_at: nowIso, certificate_number: certNum } : {}),
                 validations: [
                   ...currentVals.filter((v: any) => v.role !== role),
                   newValidation
@@ -308,24 +343,71 @@ export default function DestructionDetailPage({ params }: { params?: any }) {
         }
       } catch (localErr) {}
 
-      // 2. Mise à jour Supabase Cloud en tâche de fond (sans bloquer l'interface)
+      // 2. Si approbation finale du plan (Responsable Qualité) -> Sortie automatique du stock + Historique !
+      if (isFinalApproval) {
+        const exitResult = await executeAutomaticStockExitForPlan({
+          supabase,
+          plan,
+          items: safeItems,
+          eventType: "approval",
+          actorName: `${role} — ABMeD`,
+          certificateNumber: certNum,
+          timestampIso: nowIso,
+        })
+
+        toast.success(
+          `Plan approuvé ! ${exitResult.exitedCount} lot(s) (${exitResult.totalWeight} Kg) ont été automatiquement sortis du stock actif et enregistrés dans l'historique.`
+        )
+      } else if (action === 'Rejeter') {
+        // Libérer les lots dans le stock actif en cas de rejet
+        try {
+          const storedBatches = localStorage.getItem('waste_batches_custom_v1')
+          if (storedBatches) {
+            const localBatches = JSON.parse(storedBatches)
+            const updatedBatches = localBatches.map((b: any) =>
+              b.destruction_plan_ref === plan.plan_number
+                ? { ...b, status: 'Déclaré', destruction_plan_ref: null, destruction_date: null }
+                : b
+            )
+            localStorage.setItem('waste_batches_custom_v1', JSON.stringify(updatedBatches))
+          }
+        } catch (e) {}
+
+        supabase
+          .from('waste_batches')
+          .update({ status: 'Déclaré', destruction_plan_ref: null, destruction_date: null })
+          .eq('destruction_plan_ref', plan.plan_number)
+          .then(() => {})
+
+        toast.info(`Plan rejeté. Les lots associés ont été réintégrés dans le stock actif.`)
+      } else {
+        toast.success(`Validation enregistrée : ${action} (${role})`)
+      }
+
+      // 3. Mise à jour Supabase Cloud (par plan_number unique pour éviter toute erreur UUID)
+      const planUpdatePayload: any = { status: newStatus }
+      if (isFinalApproval) {
+        planUpdatePayload.certificate_number = certNum
+      }
       supabase
         .from('destruction_plans')
-        .update({ status: newStatus })
-        .or(`id.eq.${plan.id},plan_number.eq.${plan.plan_number}`)
+        .update(planUpdatePayload)
+        .eq('plan_number', plan.plan_number)
         .then(() => {})
 
       broadcastDataMutation({
-        entity: "destruction_plans,destruction_validations,audit",
+        entity: "destruction_plans,destruction_validations,waste_batches,waste_movements,audit",
         action: "validate",
         id: plan.plan_number
       })
 
       try {
         recordAuditLog(
-          "Signature Plan Destruction",
+          isFinalApproval ? "Approbation & Sortie Automatique Stock" : "Signature Plan Destruction",
           "Destruction Déchets",
-          `Validation et signature (${action}) du plan ${plan.plan_number} par ${role} - Nouveau statut : ${newStatus}`,
+          isFinalApproval
+            ? `Approbation finale du plan ${plan.plan_number} par ${role} — Sortie automatique de ${safeItems.length} lot(s) (${Math.round(totalPlanWeight * 10) / 10} Kg) du stock actif.`
+            : `Validation et signature (${action}) du plan ${plan.plan_number} par ${role} - Nouveau statut : ${newStatus}`,
           role || "Commission Destruction"
         )
       } catch (e) {}
@@ -349,10 +431,9 @@ export default function DestructionDetailPage({ params }: { params?: any }) {
         execution_date: nowIso,
         certificate_number: certNum
       }))
-      toast.success("Destruction exécutée avec succès ! Les déchets sont sortis du stock.")
       setShowCertificateModal(true)
 
-      // 2. Mise à jour locale garantie
+      // 2. Mise à jour locale garantie du plan
       try {
         const stored = localStorage.getItem('destruction_plans_custom_v1')
         if (stored) {
@@ -370,73 +451,33 @@ export default function DestructionDetailPage({ params }: { params?: any }) {
           })
           localStorage.setItem('destruction_plans_custom_v1', JSON.stringify(updated))
         }
-
-        const storedBatches = localStorage.getItem('waste_batches_custom_v1')
-        if (storedBatches) {
-          const localBatches = JSON.parse(storedBatches)
-          const itemBatchIds = plan.items?.map((it: any) => it.waste_batch_id || it.waste_batch?.id) || []
-          const itemBatchNumbers = plan.items?.map((it: any) => it.waste_batch?.batch_number).filter(Boolean) || []
-          const updatedBatches = localBatches.map((b: any) => 
-            (itemBatchIds.includes(b.id) || itemBatchNumbers.includes(b.batch_number))
-              ? { 
-                  ...b, 
-                  status: 'Détruit', 
-                  destruction_date: nowIso,
-                  certificate_number: certNum,
-                  destruction_plan_ref: plan.plan_number
-                } 
-              : b
-          )
-          localStorage.setItem('waste_batches_custom_v1', JSON.stringify(updatedBatches))
-        }
       } catch (localErr) {}
 
-      // 3. Synchronisation Supabase Cloud en parallèle (sans bloquer l'interface)
-      const batchNumbers = (plan.items || []).map((i: any) => i.waste_batch?.batch_number).filter(Boolean)
-      const movementsPayload = (plan.items || []).map((item: any) => {
-        const wb = item.waste_batch || item
-        return {
-          mvt_number: `MVT-DEST-${wb.batch_number?.replace('DEC-', '') || Math.floor(10000 + Math.random() * 90000)}`,
-          date: nowIso,
-          type: 'Destruction effectuée',
-          batch: wb.batch_number,
-          waste_type: wb.waste_type || 'Déchets pharmaceutiques',
-          commercial_name: wb.commercial_name || '',
-          quantity: `${item.quantity || wb.quantity || 1} ${wb.unit || 'Kg'}`,
-          operator: plan.supervisor_name || 'Admin EGED (Resp. Déchets)',
-          origin: wb.current_location || 'MAGASIN DES DECHETS',
-          destination: plan.destruction_site || 'Centre d\'Incinération Agréé',
-          certificate_number: certNum,
-          source_structure: wb.source_structure || '',
-          reception_number: wb.reception_number || '',
-          signature_hash: `SIG-DEST-${certNum}`,
-        }
+      // 3. Sortie stock garantie & enregistrement du mouvement final dans l'historique (local + Supabase en paquets de 100)
+      const exitResult = await executeAutomaticStockExitForPlan({
+        supabase,
+        plan,
+        items: safeItems,
+        eventType: "execution",
+        actorName: plan.supervisor_name || "Responsable Déchets — ABMeD",
+        certificateNumber: certNum,
+        timestampIso: nowIso,
       })
 
-      Promise.all([
-        supabase
-          .from('destruction_plans')
-          .update({ 
-            status: 'Exécuté', 
-            execution_date: nowIso, 
-            certificate_number: certNum 
-          })
-          .or(`id.eq.${plan.id},plan_number.eq.${plan.plan_number}`),
-        batchNumbers.length > 0
-          ? supabase
-              .from('waste_batches')
-              .update({ 
-                status: 'Détruit',
-                destruction_date: nowIso,
-                certificate_number: certNum,
-                destruction_plan_ref: plan.plan_number 
-              })
-              .in('batch_number', batchNumbers)
-          : Promise.resolve(),
-        movementsPayload.length > 0
-          ? supabase.from('waste_movements').upsert(movementsPayload, { onConflict: 'mvt_number' })
-          : Promise.resolve(),
-      ]).catch(err => console.warn("Supabase execute sync warning:", err))
+      toast.success(
+        `Destruction exécutée et certifiée (${exitResult.exitedCount} lot(s), ${exitResult.totalWeight} Kg) !`
+      )
+
+      // 4. Mise à jour du plan dans Supabase Cloud
+      supabase
+        .from('destruction_plans')
+        .update({ 
+          status: 'Exécuté', 
+          execution_date: nowIso, 
+          certificate_number: certNum 
+        })
+        .eq('plan_number', plan.plan_number)
+        .then(() => {})
 
       broadcastDataMutation({
         entity: "destruction_plans,waste_batches,waste_movements,audit",
@@ -448,7 +489,7 @@ export default function DestructionDetailPage({ params }: { params?: any }) {
         recordAuditLog(
           "Exécution Destruction",
           "Destruction Déchets",
-          `Exécution définitive de la destruction pour le plan ${plan.plan_number} (${plan.batches?.length || 0} lot(s), ${plan.total_weight || 0} Kg) au site : ${plan.destruction_site || "Site agréé"}`,
+          `Exécution définitive de la destruction pour le plan ${plan.plan_number} (${safeItems.length} lot(s), ${Math.round(totalPlanWeight * 10) / 10} Kg) — Structure : ${planDestructor.structure}`,
           plan.supervisor_name || "Superviseur Destruction"
         )
       } catch (e) {}
@@ -547,26 +588,24 @@ export default function DestructionDetailPage({ params }: { params?: any }) {
             <p className="text-muted-foreground text-xs">Détails et flux de validation (Principe des Quatre Yeux)</p>
           </div>
         </div>
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
+          <Button 
+            variant="outline" 
+            onClick={handleDownloadCertificatePdf} 
+            className="gap-2 cursor-pointer text-[#1B5C2E] border-[#1B5C2E]/30 hover:bg-[#1B5C2E]/10"
+          >
+            <Download className="h-4 w-4" /> {plan.status === 'Exécuté' ? 'Certificat PDF' : 'Plan PDF'}
+          </Button>
           {plan.status === 'Exécuté' ? (
-            <>
-              <Button 
-                variant="outline" 
-                onClick={handleDownloadCertificatePdf} 
-                className="gap-2 cursor-pointer text-[#1B5C2E] border-[#1B5C2E]/30 hover:bg-[#1B5C2E]/10"
-              >
-                <Download className="h-4 w-4" /> Certificat PDF
-              </Button>
-              <Button 
-                onClick={() => setShowCertificateModal(true)} 
-                className="gap-2 cursor-pointer bg-[#1B5C2E] hover:bg-[#144723] text-white shadow-sm font-bold"
-              >
-                <Award className="h-4 w-4" /> Certificat de Destruction
-              </Button>
-            </>
+            <Button 
+              onClick={() => setShowCertificateModal(true)} 
+              className="gap-2 cursor-pointer bg-[#1B5C2E] hover:bg-[#144723] text-white shadow-sm font-bold"
+            >
+              <Award className="h-4 w-4" /> Certificat de Destruction
+            </Button>
           ) : (
-            <Button variant="outline" onClick={() => setShowCertificateModal(true)} className="gap-2 cursor-pointer">
-              <Printer className="h-4 w-4" /> Ordre de Destruction
+            <Button variant="outline" onClick={() => setShowCertificateModal(true)} className="gap-2 cursor-pointer font-semibold">
+              <Printer className="h-4 w-4" /> Document du Plan
             </Button>
           )}
           {plan.status !== 'Exécuté' && (
@@ -591,14 +630,14 @@ export default function DestructionDetailPage({ params }: { params?: any }) {
             </>
           )}
           {plan.status === 'En attente exécution' && (
-            <Button onClick={executeDestruction} disabled={isProcessing} className="gap-2 shadow-md bg-destructive hover:bg-destructive/90 text-white font-bold">
-              <Flame className="h-4 w-4" /> Exécuter la destruction & Sortir du stock
+            <Button onClick={executeDestruction} disabled={isProcessing} className="gap-2 shadow-md bg-destructive hover:bg-destructive/90 text-white font-bold cursor-pointer">
+              <Flame className="h-4 w-4" /> Confirmer Exécution Finale
             </Button>
           )}
         </div>
       </div>
 
-      {/* BANDEAU PÉRIODE & SITE */}
+      {/* BANDEAU PÉRIODE, SITE & CO-SIGNATAIRES */}
       <Card className="shadow-xs border-border/60 bg-muted/20">
         <CardContent className="p-3.5 flex flex-wrap items-center justify-between gap-3 text-xs">
           <div className="flex items-center gap-2">
@@ -620,9 +659,11 @@ export default function DestructionDetailPage({ params }: { params?: any }) {
               <Flame className="h-4 w-4" />
             </div>
             <div>
-              <span className="text-[10.5px] uppercase font-bold text-muted-foreground block">Site & Méthode</span>
-              <span className="font-bold text-foreground">{plan.destruction_site || "Centre Agréé"}</span>
-              <span className="text-[10px] text-muted-foreground block">{plan.destruction_method}</span>
+              <span className="text-[10.5px] uppercase font-bold text-muted-foreground block">Structure & Site de Destruction</span>
+              <span className="font-bold text-foreground">{planDestructor.structure}</span>
+              <span className="text-[10px] text-muted-foreground block">
+                {plan.destruction_method}{planDestructor.representative ? ` • Resp : ${planDestructor.representative}` : ''}
+              </span>
             </div>
           </div>
 
@@ -631,7 +672,7 @@ export default function DestructionDetailPage({ params }: { params?: any }) {
               <ShieldCheck className="h-4 w-4" />
             </div>
             <div>
-              <span className="text-[10.5px] uppercase font-bold text-muted-foreground block">Superviseur ABMeD</span>
+              <span className="text-[10.5px] uppercase font-bold text-muted-foreground block">Responsable ABMeD</span>
               <span className="font-bold text-foreground">{plan.supervisor_name || "Admin EGED"}</span>
             </div>
           </div>
@@ -653,9 +694,9 @@ export default function DestructionDetailPage({ params }: { params?: any }) {
                   <Badge variant="outline" className="bg-background text-xs font-mono font-bold text-foreground">
                     Masse totale : {Math.round(totalPlanWeight * 10) / 10} Kg
                   </Badge>
-                  {plan.status === 'Exécuté' && (
+                  {isPlanApproved && (
                     <Badge className="bg-emerald-100 text-emerald-800 border-emerald-200 text-[10px]">
-                      Sortis du stock & Archivés
+                      {plan.status === 'Exécuté' ? 'Sortis du stock & Détruits' : 'Approuvé — Sortis automatiquement du stock'}
                     </Badge>
                   )}
                 </div>
@@ -755,16 +796,23 @@ export default function DestructionDetailPage({ params }: { params?: any }) {
               {/* Etape 2: Resp Qualité */}
               <div className="relative pl-6 pb-6 border-l-2 border-muted">
                 <div className={`absolute -left-[9px] top-0 h-4 w-4 rounded-full border-2 bg-background ${isQualiteValidated ? 'border-emerald-500 bg-emerald-500' : (isRespDechetsValidated ? 'border-orange-500' : 'border-muted')}`}></div>
-                <h4 className="font-semibold text-sm leading-none">2. Validation Qualité</h4>
-                <p className="text-xs text-muted-foreground mt-1 mb-3">Responsable Qualité (AQ)</p>
+                <h4 className="font-semibold text-sm leading-none">2. Approbation Qualité & Sortie Stock</h4>
+                <p className="text-xs text-muted-foreground mt-1 mb-2">
+                  Responsable Qualité (AQ) — L&apos;approbation déduit immédiatement ces lots du stock actif.
+                </p>
                 
                 {isQualiteValidated ? (
-                  <Badge className="bg-emerald-100 text-emerald-800 border-emerald-200"><CheckCircle2 className="mr-1 h-3 w-3" /> Approuvé</Badge>
+                  <div className="space-y-1.5">
+                    <Badge className="bg-emerald-100 text-emerald-800 border-emerald-200"><CheckCircle2 className="mr-1 h-3 w-3" /> Approuvé &amp; Sorti du stock</Badge>
+                    <p className="text-[11px] font-semibold text-emerald-700">
+                      -{Math.round(totalPlanWeight * 10) / 10} Kg ({safeItems.length} lots) déduits du stock actif
+                    </p>
+                  </div>
                 ) : (
                   plan.status === 'Validation Qualité' && (
                     <div className="flex gap-2">
-                      <Button size="sm" variant="outline" className="bg-emerald-50 hover:bg-emerald-100 text-emerald-700 border-emerald-200" onClick={() => handleValidation('Responsable Qualité', 'Approuver')} disabled={isProcessing}>Approuver (Signer)</Button>
-                      <Button size="sm" variant="outline" className="bg-red-50 hover:bg-red-100 text-red-700 border-red-200" onClick={() => handleValidation('Responsable Qualité', 'Rejeter')} disabled={isProcessing}>Rejeter</Button>
+                      <Button size="sm" variant="outline" className="bg-emerald-50 hover:bg-emerald-100 text-emerald-700 border-emerald-200 cursor-pointer" onClick={() => handleValidation('Responsable Qualité', 'Approuver')} disabled={isProcessing}>Approuver &amp; Sortir du stock</Button>
+                      <Button size="sm" variant="outline" className="bg-red-50 hover:bg-red-100 text-red-700 border-red-200 cursor-pointer" onClick={() => handleValidation('Responsable Qualité', 'Rejeter')} disabled={isProcessing}>Rejeter</Button>
                     </div>
                   )
                 )}
@@ -788,6 +836,87 @@ export default function DestructionDetailPage({ params }: { params?: any }) {
 
             </CardContent>
           </Card>
+
+          {/* CARTE HISTORIQUE & TRAÇABILITÉ DU PLAN */}
+          <Card className="shadow-sm border-border/50">
+            <CardHeader className="bg-muted/30 border-b border-border/50 pb-3">
+              <div className="flex items-center justify-between gap-2">
+                <CardTitle className="text-sm font-bold flex items-center gap-1.5">
+                  <History className="h-4 w-4 text-[#1B5C2E]" />
+                  Historique &amp; Traçabilité
+                </CardTitle>
+                <Button variant="ghost" size="sm" asChild className="h-7 px-2 text-[11px] font-bold text-[#1B5C2E] hover:bg-emerald-50">
+                  <Link href="/dashboard/waste/movements">Tout voir →</Link>
+                </Button>
+              </div>
+            </CardHeader>
+            <CardContent className="pt-4 space-y-3 text-xs">
+              <div className="flex items-start gap-2.5">
+                <div className="h-2 w-2 rounded-full bg-blue-500 mt-1.5 shrink-0" />
+                <div>
+                  <p className="font-semibold text-foreground">Création du plan {plan.plan_number}</p>
+                  <p className="text-[11px] text-muted-foreground">
+                    {safeFormatDate(plan.created_at)} • {safeItems.length} lot(s) ({Math.round(totalPlanWeight * 10) / 10} Kg)
+                  </p>
+                </div>
+              </div>
+
+              {isRespDechetsValidated && (
+                <div className="flex items-start gap-2.5">
+                  <div className="h-2 w-2 rounded-full bg-amber-500 mt-1.5 shrink-0" />
+                  <div>
+                    <p className="font-semibold text-foreground">Validation Opérationnelle (Resp. Déchets)</p>
+                    <p className="text-[11px] text-muted-foreground">
+                      {safeFormatDate(safeValidations.find((v: any) => v?.role === 'Responsable Déchets')?.validation_date || plan.updated_at)}
+                    </p>
+                  </div>
+                </div>
+              )}
+
+              {isPlanApproved && (
+                <div className="flex items-start gap-2.5">
+                  <div className="h-2 w-2 rounded-full bg-emerald-600 mt-1.5 shrink-0" />
+                  <div>
+                    <p className="font-semibold text-emerald-800 dark:text-emerald-400">
+                      Approbation &amp; Sortie automatique du stock
+                    </p>
+                    <p className="text-[11px] text-muted-foreground">
+                      {safeFormatDate(
+                        plan.approved_at ||
+                        safeValidations.find((v: any) => v?.role === 'Responsable Qualité')?.validation_date ||
+                        plan.execution_date ||
+                        plan.updated_at
+                      )} • -{Math.round(totalPlanWeight * 10) / 10} Kg déduits
+                    </p>
+                  </div>
+                </div>
+              )}
+
+              {plan.status === 'Exécuté' && (
+                <div className="flex items-start gap-2.5">
+                  <div className="h-2 w-2 rounded-full bg-red-600 mt-1.5 shrink-0" />
+                  <div>
+                    <p className="font-semibold text-red-700 dark:text-red-400">
+                      Destruction définitive certifiée
+                    </p>
+                    <p className="text-[11px] text-muted-foreground">
+                      {safeFormatDate(plan.execution_date)} • Réf. {plan.certificate_number || 'CERT-DEST'}
+                    </p>
+                  </div>
+                </div>
+              )}
+
+              {plan.status === 'Rejeté' && (
+                <div className="flex items-start gap-2.5">
+                  <div className="h-2 w-2 rounded-full bg-destructive mt-1.5 shrink-0" />
+                  <div>
+                    <p className="font-semibold text-destructive">Plan rejeté — Lots réintégrés en stock</p>
+                    <p className="text-[11px] text-muted-foreground">{safeFormatDate(plan.updated_at)}</p>
+                  </div>
+                </div>
+              )}
+            </CardContent>
+          </Card>
         </div>
 
       </div>
@@ -800,24 +929,28 @@ export default function DestructionDetailPage({ params }: { params?: any }) {
               <DialogTitle className="text-base font-bold flex items-center gap-2 text-foreground">
                 <Award className="h-5 w-5 text-[#1B5C2E]" />
                 {plan.status === 'Exécuté' 
-                  ? "Certificat Officiel de Destruction (Attestation à délivrer à la structure)" 
-                  : "Ordre Réglementaire de Destruction"}
+                  ? "Certificat Officiel de Destruction (Attestation à délivrer)" 
+                  : "Document Officiel du Plan de Destruction (Co-signature)"}
               </DialogTitle>
               <Badge className="bg-[#1B5C2E]/10 text-[#1B5C2E] border-[#1B5C2E]/20 text-[10px]">
-                {plan.status === 'Exécuté' ? "Sortie de stock certifiée" : "Planification"}
+                {plan.status === 'Exécuté'
+                  ? "Destruction certifiée"
+                  : isPlanApproved
+                    ? "Approuvé — Sorti du stock"
+                    : "Planification"}
               </Badge>
             </div>
             <DialogDescription className="text-xs text-muted-foreground">
-              Document officiel certifiant l&apos;élimination irréversible des déchets à remettre à la structure déposante.
+              Document officiel co-signé par un responsable de l&apos;ABMeD et un responsable de la structure en charge de la destruction.
             </DialogDescription>
           </DialogHeader>
 
           <div className="space-y-4 pt-2 text-xs">
             
             {/* SÉLECTEUR DE STRUCTURE (SI PLUSIEURS STRUCTURES DANS LE MÊME PLAN) */}
-            {plan.status === 'Exécuté' && structuresInPlan.length > 1 && (
+            {structuresInPlan.length > 1 && (
               <div className="print:hidden flex items-center justify-between p-3 bg-muted/40 border border-border/60 rounded-xl">
-                <span className="text-xs font-semibold text-muted-foreground">Délivrer le certificat pour :</span>
+                <span className="text-xs font-semibold text-muted-foreground">Filtrer le document pour :</span>
                 <Select value={selectedCertStructure} onValueChange={(val) => setSelectedCertStructure(val || "all")}>
                   <SelectTrigger className="h-8 text-xs bg-background w-64">
                     <SelectValue placeholder="Choisir la structure" />
@@ -832,15 +965,19 @@ export default function DestructionDetailPage({ params }: { params?: any }) {
               </div>
             )}
 
-            {/* DOCUMENT OFFICIEL FORMAT CERTIFICAT (A4 PRINTABLE) */}
+            {/* DOCUMENT OFFICIEL FORMAT PLAN / CERTIFICAT (A4 PRINTABLE) */}
             <div id="printable-destruction-cert" className="bg-white text-slate-900 p-6 sm:p-8 rounded-xl border border-slate-300 shadow-sm space-y-5 print:border-none print:p-4 print:shadow-none">
               
               {/* EN-TÊTE OFFICIEL : MINISTÈRE DE LA SANTÉ (GAUCHE) & ABMeD (DROITE) */}
               <OfficialAttestationHeader
-                documentNumber={plan.certificate_number || `CERT-DEST-2026-${plan.plan_number?.replace('DES-', '') || '001'}`}
-                documentDate={safeFormatDate(plan.execution_date || new Date())}
+                documentNumber={plan.status === 'Exécuté'
+                  ? (plan.certificate_number || `CERT-DEST-2026-${plan.plan_number?.replace('DES-', '') || '001'}`)
+                  : plan.plan_number}
+                documentDate={safeFormatDate(plan.execution_date || plan.approved_at || new Date())}
                 directionSubtitle="Direction de la Gestion des Déchets Pharmaceutiques (PSQIF)"
-                title="CERTIFICAT OFFICIEL DE DESTRUCTION DE DÉCHETS PHARMACEUTIQUES"
+                title={plan.status === 'Exécuté'
+                  ? "CERTIFICAT OFFICIEL DE DESTRUCTION DE DÉCHETS PHARMACEUTIQUES"
+                  : "PLAN & ORDRE OFFICIEL DE DESTRUCTION DE DÉCHETS PHARMACEUTIQUES"}
               />
 
               {/* GRILLE 2 CADRES : STRUCTURE & OPÉRATION */}
@@ -849,30 +986,46 @@ export default function DestructionDetailPage({ params }: { params?: any }) {
                 {/* CADRE 1 : STRUCTURE BÉNÉFICIAIRE */}
                 <div className="p-3 bg-slate-50 rounded-lg border border-slate-200 space-y-1">
                   <p className="text-[10px] font-bold text-slate-500 uppercase tracking-wider border-b border-slate-200 pb-1">
-                    1. Structure / Établissement Bénéficiaire
+                    1. Identification du Plan &amp; Structures Déposantes
                   </p>
                   <p className="pt-1">
-                    <span className="text-slate-500">Établissement :</span>{" "}
+                    <span className="text-slate-500">Établissement(s) :</span>{" "}
                     <strong className="text-slate-900">
                       {selectedCertStructure === 'all' 
                         ? (structuresInPlan.length > 0 ? structuresInPlan.join(', ') : 'Établissements Mandataires')
                         : selectedCertStructure}
                     </strong>
                   </p>
-                  <p><span className="text-slate-500">Réf. Plan ABMed :</span> <span className="font-mono font-semibold">{plan.plan_number}</span></p>
-                  <p><span className="text-slate-500">Localité :</span> Cotonou / République du Bénin</p>
-                  <p><span className="text-slate-500">Statut :</span> <strong className="text-emerald-700">Détruit & Radié des stocks</strong></p>
+                  <p><span className="text-slate-500">Réf. Plan ABMeD :</span> <span className="font-mono font-semibold">{plan.plan_number}</span></p>
+                  <p>
+                    <span className="text-slate-500">Période planifiée :</span>{" "}
+                    <span className="font-semibold">
+                      {planDates.isPeriod
+                        ? `Du ${safeFormatDate(planDates.startDate)} au ${safeFormatDate(planDates.endDate)}`
+                        : (planDates.startDate ? `Le ${safeFormatDate(planDates.startDate)}` : "Non définie")}
+                    </span>
+                  </p>
+                  <p>
+                    <span className="text-slate-500">Statut stock :</span>{" "}
+                    <strong className="text-emerald-700">
+                      {plan.status === 'Exécuté'
+                        ? "Détruit & Radié des stocks"
+                        : isPlanApproved
+                          ? "Approuvé & Sorti automatiquement du stock"
+                          : "En cours d'approbation"}
+                    </strong>
+                  </p>
                 </div>
 
-                {/* CADRE 2 : DÉTAILS DE L'OPÉRATION */}
+                {/* CADRE 2 : DÉTAILS DE L'OPÉRATION & PRESTATAIRE */}
                 <div className="p-3 bg-slate-50 rounded-lg border border-slate-200 space-y-1">
                   <p className="text-[10px] font-bold text-slate-500 uppercase tracking-wider border-b border-slate-200 pb-1">
-                    2. Modalités d&apos;Élimination
+                    2. Modalités &amp; Structure en charge de la Destruction
                   </p>
-                  <p className="pt-1"><span className="text-slate-500">Méthode :</span> {plan.destruction_method || "Incinération haute température (>1200°C)"}</p>
-                  <p><span className="text-slate-500">Site :</span> {plan.destruction_site || "Centre d'Incinération Agréé Cotonou"}</p>
-                  <p><span className="text-slate-500">Contrôle :</span> Procédure réglementaire à Quatre Yeux</p>
-                  <p><span className="text-slate-500">Superviseur :</span> {plan.supervisor_name || "Admin EGED (Resp. Déchets)"}</p>
+                  <p className="pt-1"><span className="text-slate-500">Structure destructrice :</span> <strong className="text-slate-900">{planDestructor.structure}</strong></p>
+                  <p><span className="text-slate-500">Site d&apos;opération :</span> {plan.destruction_site || "Centre d'Incinération Agréé Cotonou"}</p>
+                  <p><span className="text-slate-500">Méthode :</span> {plan.destruction_method || "Incinération haute température (>1200°C)"}</p>
+                  <p><span className="text-slate-500">Responsable ABMeD :</span> {plan.supervisor_name || "Responsable Déchets — ABMeD"}</p>
                 </div>
 
               </div>
@@ -949,49 +1102,55 @@ export default function DestructionDetailPage({ params }: { params?: any }) {
               <div className="p-3 bg-emerald-50/70 border border-emerald-200 rounded-lg text-emerald-950 text-[11px] leading-relaxed">
                 <p className="font-bold flex items-center gap-1.5 mb-1">
                   <ShieldCheck className="h-4 w-4 text-[#1B5C2E]" />
-                  Attestation & Certification Légale de Destruction Définitive
+                  {plan.status === 'Exécuté'
+                    ? "Attestation & Certification Légale de Destruction Définitive"
+                    : "Engagement Conjoint de Prise en Charge & Destruction Réglementaire"}
                 </p>
                 <p>
-                  L&apos;Agence Béninoise du Médicament (ABMed) certifie par la présente que les produits et déchets pharmaceutiques ci-dessus décrits ont été intégralement, définitivement et irréversiblement détruits conformément aux normes environnementales et directives sanitaires nationales. Ces lots sont définitivement radiés des registres et stocks. La présente attestation est délivrée à la structure mandataire pour servir et valoir ce que de droit.
+                  {plan.status === 'Exécuté'
+                    ? "L'Agence Béninoise du Médicament et des Autres Produits de Santé (ABMeD) et la structure en charge de la destruction certifient conjointement que les déchets pharmaceutiques ci-dessus listés ont été intégralement, définitivement et irréversiblement détruits conformément aux normes environnementales et directives sanitaires nationales. Ces lots sont définitivement sortis et radiés des stocks."
+                    : "L'Agence Béninoise du Médicament et des Autres Produits de Santé (ABMeD) et la structure agréée en charge de la destruction approuvent le présent plan de destruction. Dès approbation officielle, les lots listés sortent automatiquement du stock actif pour prise en charge et neutralisation conforme aux normes sanitaires et environnementales en vigueur."}
                 </p>
               </div>
 
-              {/* DOUBLE BLOC DE SIGNATURE OFFICIEL */}
+              {/* DOUBLE BLOC DE CO-SIGNATURE OFFICIEL : ABMeD & STRUCTURE EN CHARGE DE LA DESTRUCTION */}
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 pt-2 text-xs">
                 
-                {/* SIGNATURE RESP DECHETS */}
-                <div className="border border-slate-300 rounded-lg p-3 min-h-[110px] flex flex-col justify-between">
-                  <div>
-                    <p className="font-bold text-slate-900 uppercase text-[10px]">
-                      LE RESPONSABLE GESTION DES DÉCHETS
+                {/* CO-SIGNATURE 1 : RESPONSABLE ABMeD */}
+                <div className="border border-slate-300 rounded-lg p-3.5 min-h-[125px] flex flex-col justify-between bg-white">
+                  <div className="space-y-0.5">
+                    <p className="font-black text-[#1B5C2E] uppercase text-[10px] tracking-wide">
+                      POUR L&apos;ABMeD — LE RESPONSABLE DÉSIGNÉ
+                    </p>
+                    <p className="text-[11px] font-semibold text-slate-900">
+                      {plan.supervisor_name || "Nom & Prénom : _________________________"}
                     </p>
                     <p className="text-[10px] text-slate-500">
-                      {plan.supervisor_name || "Admin EGED"}
-                    </p>
-                    <p className="text-[10px] text-slate-500">
-                      Direction de la Gestion des Déchets — ABMed
+                      Agence Béninoise du Médicament et des Autres Produits de Santé (ABMeD)
                     </p>
                   </div>
-                  <div className="border-t border-dashed border-slate-300 pt-1 text-[9px] text-slate-400">
-                    Signature & Cachet officiel
+                  <div className="border-t border-dashed border-slate-300 pt-1.5 flex items-center justify-between text-[9px] text-slate-500">
+                    <span>Signature &amp; Cachet officiel ABMeD</span>
+                    <span>Date : ___/___/______</span>
                   </div>
                 </div>
 
-                {/* SIGNATURE RESP QUALITÉ */}
-                <div className="border border-slate-300 rounded-lg p-3 min-h-[110px] flex flex-col justify-between">
-                  <div>
-                    <p className="font-bold text-slate-900 uppercase text-[10px]">
-                      LE RESPONSABLE ASSURANCE QUALITÉ
+                {/* CO-SIGNATURE 2 : RESPONSABLE DE LA STRUCTURE EN CHARGE DE LA DESTRUCTION */}
+                <div className="border border-slate-300 rounded-lg p-3.5 min-h-[125px] flex flex-col justify-between bg-white">
+                  <div className="space-y-0.5">
+                    <p className="font-black text-slate-900 uppercase text-[10px] tracking-wide">
+                      POUR LA STRUCTURE EN CHARGE DE LA DESTRUCTION
+                    </p>
+                    <p className="text-[11px] font-semibold text-slate-900">
+                      {planDestructor.representative || "Le Responsable / Représentant habilité"}
                     </p>
                     <p className="text-[10px] text-slate-500">
-                      Dr. Christian KOSSOU
-                    </p>
-                    <p className="text-[10px] text-slate-500">
-                      Direction de l&apos;Assurance Qualité — ABMed
+                      {planDestructor.structure}
                     </p>
                   </div>
-                  <div className="border-t border-dashed border-slate-300 pt-1 text-[9px] text-slate-400">
-                    Visa de conformité & Cachet
+                  <div className="border-t border-dashed border-slate-300 pt-1.5 flex items-center justify-between text-[9px] text-slate-500">
+                    <span>Signature &amp; Cachet de la structure</span>
+                    <span>Date : ___/___/______</span>
                   </div>
                 </div>
 
@@ -999,7 +1158,7 @@ export default function DestructionDetailPage({ params }: { params?: any }) {
 
               {/* PIED DE PAGE */}
               <div className="text-[9px] text-center text-slate-400 pt-2 border-t border-slate-200">
-                Document officiel délivré par le Système de Gestion de l&apos;Échantillothèque et des Déchets (eGED - ABMed) — République du Bénin
+                Document officiel délivré par le Système de Gestion de l&apos;Échantillothèque et des Déchets (eGED - ABMeD) — République du Bénin
               </div>
 
             </div>
@@ -1014,16 +1173,16 @@ export default function DestructionDetailPage({ params }: { params?: any }) {
                   variant="outline" 
                   size="sm" 
                   onClick={handleDownloadCertificatePdf}
-                  className="gap-1.5 text-xs text-[#1B5C2E] border-[#1B5C2E]/30 hover:bg-[#1B5C2E]/10"
+                  className="gap-1.5 text-xs text-[#1B5C2E] border-[#1B5C2E]/30 hover:bg-[#1B5C2E]/10 cursor-pointer"
                 >
-                  <Download className="h-3.5 w-3.5" /> Télécharger Certificat (PDF)
+                  <Download className="h-3.5 w-3.5" /> {plan.status === 'Exécuté' ? 'Télécharger Certificat (PDF)' : 'Télécharger Plan (PDF)'}
                 </Button>
                 <Button 
                   size="sm" 
                   onClick={() => window.print()}
-                  className="gap-1.5 text-xs font-bold bg-[#1B5C2E] hover:bg-[#144723] text-white shadow-sm"
+                  className="gap-1.5 text-xs font-bold bg-[#1B5C2E] hover:bg-[#144723] text-white shadow-sm cursor-pointer"
                 >
-                  <Printer className="h-3.5 w-3.5" /> Imprimer pour la Structure
+                  <Printer className="h-3.5 w-3.5" /> Imprimer pour Co-signature
                 </Button>
               </div>
             </div>
