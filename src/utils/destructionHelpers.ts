@@ -121,7 +121,80 @@ export function extractPlanInitiator(plan: any): string {
 }
 
 /**
- * Nettoie les balises techniques [PERIODE:...], [DESTRUCTEUR:...] et [INITIATEUR:...] des observations.
+ * Extrait les informations de confirmation Directrice (Étape 4) et de clôture définitive.
+ */
+export function extractPlanClosure(plan: any): {
+  isConfirmed: boolean
+  isClosed: boolean
+  destructionHappened: boolean
+  realDestructionDate: string
+  confirmedBy: string
+  closedAt: string
+} {
+  let state = ""
+  let realDate = plan?.real_destruction_date || ""
+  let confirmedBy = plan?.director_confirmed_by || ""
+  let closedAt = plan?.closed_at || ""
+
+  if (plan?.observations && typeof plan.observations === "string") {
+    const match = plan.observations.match(/\[CLOTURE:([^\]]*)\]/)
+    if (match) {
+      const parts = match[1].split("||")
+      if (parts[0]) state = parts[0].trim().toLowerCase()
+      if (!realDate && parts[1]) realDate = parts[1].trim()
+      if (!confirmedBy && parts[2]) confirmedBy = parts[2].trim()
+      if (!closedAt && parts[3]) closedAt = parts[3].trim()
+    }
+  }
+
+  const isClosed =
+    Boolean(plan?.is_closed) ||
+    plan?.status === "Archivé" ||
+    plan?.status === "Clôturé" ||
+    state === "closed"
+
+  const isConfirmed =
+    isClosed ||
+    Boolean(plan?.director_confirmed) ||
+    state === "confirmed"
+
+  const destructionHappened = state !== "not_done"
+
+  return {
+    isConfirmed,
+    isClosed,
+    destructionHappened,
+    realDestructionDate: realDate || (plan?.execution_date ? String(plan.execution_date).slice(0, 10) : ""),
+    confirmedBy,
+    closedAt,
+  }
+}
+
+/**
+ * Met à jour (ou ajoute) la balise [CLOTURE:...] dans observations tout en préservant
+ * les autres métadonnées ([PERIODE:...], [DESTRUCTEUR:...], [INITIATEUR:...]) et remarques.
+ */
+export function upsertClosureTagInObservations(
+  existingObservations: string | null | undefined,
+  params: {
+    state: "confirmed" | "closed" | "not_done"
+    realDestructionDate?: string
+    confirmedBy?: string
+    closedAt?: string
+  }
+): string {
+  const base = String(existingObservations || "")
+    .replace(/\[CLOTURE:[^\]]*\]\s*/g, "")
+    .trim()
+  const safeDate = (params.realDestructionDate || "").replace(/\]|\|\|/g, " ").trim()
+  const safeBy = (params.confirmedBy || "").replace(/\]|\|\|/g, " ").trim()
+  const safeClosedAt = (params.closedAt || "").replace(/\]|\|\|/g, " ").trim()
+  const tag = `[CLOTURE:${params.state}||${safeDate}||${safeBy}||${safeClosedAt}]`
+  return base ? `${base} ${tag}` : tag
+}
+
+/**
+ * Nettoie les balises techniques [PERIODE:...], [DESTRUCTEUR:...], [INITIATEUR:...] et [CLOTURE:...] des observations.
  */
 export function cleanPlanObservations(observations?: string | null): string {
   if (!observations) return ""
@@ -129,6 +202,7 @@ export function cleanPlanObservations(observations?: string | null): string {
     .replace(/\[PERIODE:[^\]]+\]\s*/g, "")
     .replace(/\[DESTRUCTEUR:[^\]]*\]\s*/g, "")
     .replace(/\[INITIATEUR:[^\]]*\]\s*/g, "")
+    .replace(/\[CLOTURE:[^\]]*\]\s*/g, "")
     .trim()
 }
 

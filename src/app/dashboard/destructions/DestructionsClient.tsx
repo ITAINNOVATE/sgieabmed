@@ -19,7 +19,7 @@ import { broadcastDataMutation } from "@/utils/realtimeBus"
 import { recordAuditLog } from "@/app/dashboard/admin/adminMockData"
 import { toast } from "sonner"
 import "@/utils/waste-locations"
-import { extractPlanDates as extractPlanDatesHelper, extractPlanInitiator, isPlanApprovedOrExecuted } from "@/utils/destructionHelpers"
+import { extractPlanDates as extractPlanDatesHelper, extractPlanInitiator, extractPlanClosure, isPlanApprovedOrExecuted } from "@/utils/destructionHelpers"
 
 export function safeFormatDate(dateVal: any, fallback = "—"): string {
   if (!dateVal) return fallback
@@ -198,19 +198,27 @@ export default function DestructionsClient({ initialPlans }: { initialPlans: any
     const planNum = String(plan.plan_number || plan.id || "").toLowerCase()
     const planStatus = String(plan.status || "En préparation").toLowerCase()
     const planSite = String(plan.destruction_site || "").toLowerCase()
+    const closure = extractPlanClosure(plan)
 
-    const matchesSearch = !q || planNum.includes(q) || planStatus.includes(q) || planSite.includes(q)
-    const matchesStatus = statusFilter === "all" || plan.status === statusFilter
+    const matchesSearch = !q || planNum.includes(q) || planStatus.includes(q) || planSite.includes(q) || (closure.isClosed && "clôturé".includes(q))
+    const matchesStatus =
+      statusFilter === "all" ||
+      (statusFilter === "Clôturé" ? closure.isClosed : plan.status === statusFilter)
     return matchesSearch && matchesStatus
   })
 
-  const getStatusBadge = (status: string) => {
+  const getStatusBadge = (plan: any) => {
+    const closure = extractPlanClosure(plan)
+    if (closure.isClosed) {
+      return <Badge className="bg-slate-900 text-white text-[10px]">Clôturé</Badge>
+    }
+    const status = plan?.status
     switch(status) {
       case 'En préparation': return <Badge className="bg-blue-100 text-blue-800 text-[10px]">{status}</Badge>
       case 'Validation Responsable': return <Badge className="bg-amber-100 text-amber-800 text-[10px]">{status}</Badge>
       case 'Validation Qualité': return <Badge className="bg-purple-100 text-purple-800 text-[10px]">Validation DLVS</Badge>
       case 'En attente exécution': return <Badge className="bg-emerald-100 text-emerald-800 border border-emerald-200 text-[10px]">Approuvé (Sorti du stock)</Badge>
-      case 'Exécuté': return <Badge className="bg-[#1B5C2E] text-white text-[10px]">Exécuté &amp; Certifié</Badge>
+      case 'Exécuté': return <Badge className="bg-[#1B5C2E] text-white text-[10px]">Exécuté &amp; Confirmé</Badge>
       case 'Rejeté': return <Badge className="bg-red-100 text-red-800 text-[10px]">{status}</Badge>
       case 'Archivé': return <Badge className="bg-gray-100 text-gray-800 text-[10px]">{status}</Badge>
       default: return <Badge className="text-[10px]">{status}</Badge>
@@ -318,6 +326,7 @@ export default function DestructionsClient({ initialPlans }: { initialPlans: any
                   <SelectItem value="Validation Qualité">Validation DLVS</SelectItem>
                   <SelectItem value="En attente exécution">En attente exécution</SelectItem>
                   <SelectItem value="Exécuté">Exécuté</SelectItem>
+                  <SelectItem value="Clôturé">Clôturé</SelectItem>
                 </SelectContent>
               </Select>
             </div>
@@ -393,7 +402,7 @@ export default function DestructionsClient({ initialPlans }: { initialPlans: any
 
                         <TableCell className="py-2 font-semibold whitespace-nowrap">{itemsCount} lot(s)</TableCell>
                         <TableCell className="py-2 font-bold tabular-nums whitespace-nowrap">{Math.round(totalQty * 10) / 10} Kg</TableCell>
-                        <TableCell className="py-2 whitespace-nowrap">{getStatusBadge(plan.status)}</TableCell>
+                        <TableCell className="py-2 whitespace-nowrap">{getStatusBadge(plan)}</TableCell>
                         
                         {/* ACTIONS : VOIR, MODIFIER, SUPPRIMER */}
                         <TableCell className="py-2 text-right pr-4 whitespace-nowrap">

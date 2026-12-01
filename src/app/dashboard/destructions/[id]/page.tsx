@@ -7,10 +7,11 @@ import { toast } from "sonner"
 import { 
   ArrowLeft, CheckCircle2, XCircle, Flame, ShieldCheck, Printer, 
   Download, Clock, Building2, FileText, Award, Check, Trash2,
-  Pencil, Calendar, History, User
+  Pencil, Calendar, History, User, Lock
 } from "lucide-react"
 
 import { Button } from "@/components/ui/button"
+import { Input } from "@/components/ui/input"
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card"
 import { Badge } from "@/components/ui/badge"
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
@@ -27,6 +28,8 @@ import {
   extractPlanDates,
   extractPlanDestructor,
   extractPlanInitiator,
+  extractPlanClosure,
+  upsertClosureTagInObservations,
   isPlanApprovedOrExecuted,
   executeAutomaticStockExitForPlan,
   chunkArray,
@@ -56,6 +59,8 @@ export default function DestructionDetailPage({ params }: { params?: any }) {
   const [isProcessing, setIsProcessing] = useState(false)
   const [showCertificateModal, setShowCertificateModal] = useState(false)
   const [selectedCertStructure, setSelectedCertStructure] = useState("all")
+  const [destructionHappened, setDestructionHappened] = useState<"oui" | "non">("oui")
+  const [realDestructionDate, setRealDestructionDate] = useState<string>(() => new Date().toISOString().split("T")[0])
   const router = useRouter()
   const supabase = createClient()
 
@@ -76,6 +81,20 @@ export default function DestructionDetailPage({ params }: { params?: any }) {
       em === "ksatchivi@gouv.bj"
     )
   }, [currentUser])
+
+  const isDirectorUser = useMemo(() => {
+    if (isDLVSUser) return true
+    if (!currentUser) return false
+    const fn = String(currentUser.fonction || "").toUpperCase()
+    const rl = String(currentUser.role || "").toUpperCase()
+    const un = String(currentUser.username || "").toLowerCase()
+    return (
+      fn.includes("DIRECTRICE") ||
+      fn.includes("DIRECTEUR") ||
+      rl.includes("DIRECT") ||
+      un === "y.chabi"
+    )
+  }, [currentUser, isDLVSUser])
 
   const safeItems = useMemo(() => {
     let itemsArr = plan?.items ?? plan?.items_data
@@ -132,10 +151,23 @@ export default function DestructionDetailPage({ params }: { params?: any }) {
   const planDates = useMemo(() => (plan ? extractPlanDates(plan) : { startDate: "", endDate: "", isPeriod: false }), [plan])
   const planDestructor = useMemo(() => (plan ? extractPlanDestructor(plan) : { structure: "", representative: "" }), [plan])
   const planInitiator = useMemo(() => (plan ? extractPlanInitiator(plan) : "Agent ABMeD"), [plan])
+  const planClosure = useMemo(
+    () =>
+      plan
+        ? extractPlanClosure(plan)
+        : { isConfirmed: false, isClosed: false, destructionHappened: true, realDestructionDate: "", confirmedBy: "", closedAt: "" },
+    [plan]
+  )
+
+  useEffect(() => {
+    if (planClosure.realDestructionDate) {
+      setRealDestructionDate(planClosure.realDestructionDate)
+    }
+  }, [planClosure.realDestructionDate])
 
   const handleDownloadCertificatePdf = () => {
     if (!plan) return
-    const isExecuted = plan.status === 'Exécuté'
+    const isExecuted = plan.status === 'Exécuté' || planClosure.isConfirmed || planClosure.isClosed
     const certNum = plan.certificate_number || (isExecuted
       ? `CERT-DEST-${new Date().getFullYear()}-${plan.plan_number?.replace("DES-", "") || "001"}`
       : plan.plan_number)
@@ -154,9 +186,9 @@ export default function DestructionDetailPage({ params }: { params?: any }) {
 
     exportDestructionCertificatePDF({
       certificate_number: certNum,
-      destruction_date: safeFormatDate(plan.execution_date || plan.approved_at || new Date()),
+      destruction_date: safeFormatDate(planClosure.realDestructionDate || plan.execution_date || plan.approved_at || new Date()),
       plan_number: plan.plan_number,
-      plan_status: plan.status,
+      plan_status: planClosure.isClosed ? "Clôturé" : plan.status,
       planned_period: plannedPeriodLabel,
       document_title: isExecuted
         ? "CERTIFICAT OFFICIEL DE DESTRUCTION DE DÉCHETS PHARMACEUTIQUES"
@@ -533,6 +565,276 @@ export default function DestructionDetailPage({ params }: { params?: any }) {
     }
   }
 
+  // ÉTAPE 4A : CONFIRMATION PAR LA DIRECTRICE (LA DESTRUCTION A-T-ELLE EU LIEU + DATE RÉELLE)
+  const handleDirectorConfirmDestruction = async () => {
+    if (!plan) return
+    if (!isDirectorUser) {
+      toast.error("Seule la Directrice (DLVS / Direction) connectée est habilitée à confirmer cette étape.")
+      return
+    }
+    if (destructionHappened === "oui" && !realDestructionDate) {
+      toast.error("Veuillez saisir la date réelle de la destruction.")
+      return
+    }
+
+    setIsProcessing(true)
+    try {
+      const nowIso = new Date().toISOString()
+      const directorName = currentUser
+        ? `${currentUser.first_name || ""} ${currentUser.last_name || ""}`.trim() +
+          (currentUser.fonction ? ` (${currentUser.fonction})` : "")
+        : "Directrice DLVS"
+      const certNum =
+        plan.certificate_number ||
+        `CERT-DEST-${new Date().getFullYear()}-${plan.plan_number?.replace("DES-", "") || Math.floor(1000 + Math.random() * 9000)}`
+
+      if (destructionHappened === "non") {
+        const updatedObs = upsertClosureTagInObservations(plan.observations, {
+          state: "not_done",
+          realDestructionDate: "",
+          confirmedBy: directorName,
+        })
+
+        setPlan((prev: any) => ({
+          ...prev,
+          status: "En attente exécution",
+          director_confirmed: false,
+          observations: updatedObs,
+        }))
+
+        try {
+          const stored = localStorage.getItem("destruction_plans_custom_v1")
+          if (stored) {
+            const list = JSON.parse(stored)
+            const updated = list.map((p: any) =>
+              p.id === plan.id || p.plan_number === plan.plan_number
+                ? { ...p, status: "En attente exécution", director_confirmed: false, observations: updatedObs }
+                : p
+            )
+            localStorage.setItem("destruction_plans_custom_v1", JSON.stringify(updated))
+          }
+        } catch (e) {}
+
+        supabase
+          .from("destruction_plans")
+          .update({ status: "En attente exécution", observations: updatedObs })
+          .eq("plan_number", plan.plan_number)
+          .then(() => {})
+
+        recordAuditLog(
+          "Destruction Non Réalisée (Directrice)",
+          "Destruction Déchets",
+          `La Directrice (${directorName}) a signalé que la destruction du plan ${plan.plan_number} n'a pas encore eu lieu.`,
+          directorName
+        )
+
+        toast.warning("Statut enregistré : destruction signalée comme non encore réalisée.")
+        return
+      }
+
+      // Destruction confirmée comme ayant bien eu lieu à realDestructionDate
+      const realDateIso = new Date(`${realDestructionDate}T12:00:00.000Z`).toISOString()
+      const updatedObs = upsertClosureTagInObservations(plan.observations, {
+        state: "confirmed",
+        realDestructionDate,
+        confirmedBy: directorName,
+      })
+
+      setPlan((prev: any) => ({
+        ...prev,
+        status: "Exécuté",
+        execution_date: realDateIso,
+        real_destruction_date: realDestructionDate,
+        director_confirmed: true,
+        director_confirmed_by: directorName,
+        certificate_number: certNum,
+        observations: updatedObs,
+      }))
+
+      try {
+        const stored = localStorage.getItem("destruction_plans_custom_v1")
+        if (stored) {
+          const list = JSON.parse(stored)
+          const updated = list.map((p: any) =>
+            p.id === plan.id || p.plan_number === plan.plan_number
+              ? {
+                  ...p,
+                  status: "Exécuté",
+                  execution_date: realDateIso,
+                  real_destruction_date: realDestructionDate,
+                  director_confirmed: true,
+                  director_confirmed_by: directorName,
+                  certificate_number: certNum,
+                  observations: updatedObs,
+                }
+              : p
+          )
+          localStorage.setItem("destruction_plans_custom_v1", JSON.stringify(updated))
+        }
+      } catch (e) {}
+
+      await executeAutomaticStockExitForPlan({
+        supabase,
+        plan,
+        items: safeItems,
+        eventType: "execution",
+        actorName: directorName,
+        certificateNumber: certNum,
+        timestampIso: realDateIso,
+      })
+
+      supabase
+        .from("destruction_plans")
+        .update({
+          status: "Exécuté",
+          execution_date: realDateIso,
+          certificate_number: certNum,
+          observations: updatedObs,
+        })
+        .eq("plan_number", plan.plan_number)
+        .then(() => {})
+
+      broadcastDataMutation({
+        entity: "destruction_plans,waste_batches,waste_movements,audit",
+        action: "director_confirm",
+        id: plan.plan_number,
+      })
+
+      try {
+        recordAuditLog(
+          "Confirmation Directrice (Date Réelle Destruction)",
+          "Destruction Déchets",
+          `Confirmation par la Directrice (${directorName}) que la destruction du plan ${plan.plan_number} a bien eu lieu le ${safeFormatDate(realDestructionDate)}.`,
+          directorName
+        )
+      } catch (e) {}
+
+      toast.success(
+        `Destruction confirmée par la Directrice pour la date réelle du ${safeFormatDate(realDestructionDate)} ! Vous pouvez maintenant clôturer le plan.`
+      )
+    } catch (error: any) {
+      toast.error(error?.message || "Erreur lors de la confirmation.")
+    } finally {
+      setIsProcessing(false)
+    }
+  }
+
+  // ÉTAPE 4B : CLÔTURE DÉFINITIVE DU PLAN DE DESTRUCTION (BOUTON CLÔTURER)
+  const handleClosePlan = async () => {
+    if (!plan) return
+    if (!isDirectorUser) {
+      toast.error("Seule la Directrice (DLVS / Direction) connectée est habilitée à clôturer ce plan.")
+      return
+    }
+    const effectiveRealDate = planClosure.realDestructionDate || realDestructionDate
+    if (!effectiveRealDate) {
+      toast.error("Veuillez renseigner la date réelle de destruction avant de clôturer le plan.")
+      return
+    }
+    if (!confirm(`Confirmez-vous la clôture définitive du plan de destruction ${plan.plan_number} (date réelle : ${safeFormatDate(effectiveRealDate)}) ?`)) {
+      return
+    }
+
+    setIsProcessing(true)
+    try {
+      const nowIso = new Date().toISOString()
+      const realDateIso = new Date(`${effectiveRealDate}T12:00:00.000Z`).toISOString()
+      const directorName = currentUser
+        ? `${currentUser.first_name || ""} ${currentUser.last_name || ""}`.trim() +
+          (currentUser.fonction ? ` (${currentUser.fonction})` : "")
+        : "Directrice DLVS"
+      const certNum =
+        plan.certificate_number ||
+        `CERT-DEST-${new Date().getFullYear()}-${plan.plan_number?.replace("DES-", "") || Math.floor(1000 + Math.random() * 9000)}`
+
+      const updatedObs = upsertClosureTagInObservations(plan.observations, {
+        state: "closed",
+        realDestructionDate: effectiveRealDate,
+        confirmedBy: planClosure.confirmedBy || directorName,
+        closedAt: nowIso,
+      })
+
+      setPlan((prev: any) => ({
+        ...prev,
+        status: "Exécuté",
+        execution_date: realDateIso,
+        real_destruction_date: effectiveRealDate,
+        director_confirmed: true,
+        director_confirmed_by: planClosure.confirmedBy || directorName,
+        is_closed: true,
+        closed_at: nowIso,
+        certificate_number: certNum,
+        observations: updatedObs,
+      }))
+
+      try {
+        const stored = localStorage.getItem("destruction_plans_custom_v1")
+        if (stored) {
+          const list = JSON.parse(stored)
+          const updated = list.map((p: any) =>
+            p.id === plan.id || p.plan_number === plan.plan_number
+              ? {
+                  ...p,
+                  status: "Exécuté",
+                  execution_date: realDateIso,
+                  real_destruction_date: effectiveRealDate,
+                  director_confirmed: true,
+                  director_confirmed_by: planClosure.confirmedBy || directorName,
+                  is_closed: true,
+                  closed_at: nowIso,
+                  certificate_number: certNum,
+                  observations: updatedObs,
+                }
+              : p
+          )
+          localStorage.setItem("destruction_plans_custom_v1", JSON.stringify(updated))
+        }
+      } catch (e) {}
+
+      await executeAutomaticStockExitForPlan({
+        supabase,
+        plan,
+        items: safeItems,
+        eventType: "execution",
+        actorName: directorName,
+        certificateNumber: certNum,
+        timestampIso: realDateIso,
+      })
+
+      supabase
+        .from("destruction_plans")
+        .update({
+          status: "Exécuté",
+          execution_date: realDateIso,
+          certificate_number: certNum,
+          observations: updatedObs,
+        })
+        .eq("plan_number", plan.plan_number)
+        .then(() => {})
+
+      broadcastDataMutation({
+        entity: "destruction_plans,waste_batches,waste_movements,audit",
+        action: "close",
+        id: plan.plan_number,
+      })
+
+      try {
+        recordAuditLog(
+          "Clôture Définitive Plan Destruction",
+          "Destruction Déchets",
+          `Clôture définitive du plan ${plan.plan_number} par ${directorName} (Date réelle de destruction : ${safeFormatDate(effectiveRealDate)}, ${safeItems.length} lot(s), ${Math.round(totalPlanWeight * 10) / 10} Kg).`,
+          directorName
+        )
+      } catch (e) {}
+
+      toast.success(`Plan de destruction ${plan.plan_number} clôturé définitivement avec succès !`)
+    } catch (error: any) {
+      toast.error(error?.message || "Erreur lors de la clôture du plan.")
+    } finally {
+      setIsProcessing(false)
+    }
+  }
+
   const handleDeletePlan = async () => {
     if (!plan) return
     const isExecuted = plan.status === 'Exécuté' || plan.status === 'Archivé'
@@ -616,8 +918,12 @@ export default function DestructionDetailPage({ params }: { params?: any }) {
           <div>
             <h2 className="text-xl font-bold tracking-tight flex items-center gap-2">
               Plan de Destruction {plan.plan_number}
-              <Badge variant="outline" className="ml-2 bg-background">
-                {plan.status === 'Validation Qualité' ? 'Validation DLVS' : plan.status}
+              <Badge variant="outline" className={`ml-2 ${planClosure.isClosed ? 'bg-slate-900 text-white border-slate-900' : 'bg-background'}`}>
+                {planClosure.isClosed
+                  ? 'Clôturé'
+                  : plan.status === 'Validation Qualité'
+                    ? 'Validation DLVS'
+                    : plan.status}
               </Badge>
             </h2>
             <p className="text-muted-foreground text-xs">Détails et flux de validation (Principe des Quatre Yeux)</p>
@@ -872,19 +1178,163 @@ export default function DestructionDetailPage({ params }: { params?: any }) {
               </div>
 
               {/* Etape 3: Exécution */}
-              <div className="relative pl-6">
-                <div className={`absolute -left-[9px] top-0 h-4 w-4 rounded-full border-2 bg-background ${plan.status === 'Exécuté' ? 'border-destructive bg-destructive' : (isQualiteValidated ? 'border-orange-500' : 'border-muted')}`}></div>
+              <div className="relative pl-6 pb-6 border-l-2 border-muted">
+                <div className={`absolute -left-[9px] top-0 h-4 w-4 rounded-full border-2 bg-background ${(plan.status === 'Exécuté' || planClosure.isConfirmed) ? 'border-emerald-500 bg-emerald-500' : (isQualiteValidated ? 'border-orange-500' : 'border-muted')}`}></div>
                 <h4 className="font-semibold text-sm leading-none">3. Exécution Destruction</h4>
                 <p className="text-xs text-muted-foreground mt-1">
-                  {plan.status === 'Exécuté' 
-                    ? (plan.execution_date ? `Exécuté le ${safeFormatDate(plan.execution_date)}` : 'Destruction effectuée')
+                  {plan.status === 'Exécuté' || planClosure.isConfirmed
+                    ? (plan.execution_date ? `Exécuté le ${safeFormatDate(planClosure.realDestructionDate || plan.execution_date)}` : 'Destruction effectuée')
                     : (planDates.isPeriod
                         ? `Période planifiée : du ${safeFormatDate(planDates.startDate)} au ${safeFormatDate(planDates.endDate)}`
                         : (planDates.startDate ? `Prévue le ${safeFormatDate(planDates.startDate)}` : 'Date non planifiée')
                       )
                   }
                 </p>
-                {plan.status === 'Exécuté' && <Badge className="mt-2 bg-destructive/10 text-destructive border-destructive/20"><Flame className="mr-1 h-3 w-3" /> Incinéré / Détruit</Badge>}
+                {(plan.status === 'Exécuté' || planClosure.isConfirmed) && (
+                  <Badge className="mt-2 bg-destructive/10 text-destructive border-destructive/20">
+                    <Flame className="mr-1 h-3 w-3" /> Incinéré / Détruit
+                  </Badge>
+                )}
+              </div>
+
+              {/* Etape 4: Confirmation de la Directrice (Date réelle) & Clôture définitive */}
+              <div className="relative pl-6">
+                <div className={`absolute -left-[9px] top-0 h-4 w-4 rounded-full border-2 bg-background ${
+                  planClosure.isClosed
+                    ? 'border-[#1B5C2E] bg-[#1B5C2E]'
+                    : planClosure.isConfirmed
+                      ? 'border-emerald-500 bg-emerald-500'
+                      : isPlanApproved
+                        ? 'border-purple-600'
+                        : 'border-muted'
+                }`}></div>
+                <h4 className="font-semibold text-sm leading-none">4. Confirmation Directrice &amp; Clôture</h4>
+                <p className="text-xs text-muted-foreground mt-1 mb-2.5">
+                  Confirmation effective de la destruction, saisie de la date réelle et clôture du plan.
+                </p>
+
+                {planClosure.isClosed ? (
+                  <div className="p-2.5 rounded-lg bg-emerald-50 dark:bg-emerald-950/30 border border-emerald-200 dark:border-emerald-800 space-y-1 text-[11px]">
+                    <Badge className="bg-slate-900 text-white border-0 text-[10px]">
+                      <Lock className="mr-1 h-3 w-3" /> Plan Clôturé Définitivement
+                    </Badge>
+                    <p className="text-emerald-900 dark:text-emerald-200 font-semibold pt-1">
+                      Date réelle de destruction : {safeFormatDate(planClosure.realDestructionDate)}
+                    </p>
+                    {planClosure.confirmedBy && (
+                      <p className="text-[10.5px] text-emerald-700 dark:text-emerald-400">
+                        Confirmé &amp; clôturé par : {planClosure.confirmedBy}
+                      </p>
+                    )}
+                    {planClosure.closedAt && (
+                      <p className="text-[10px] text-muted-foreground">
+                        Clôturé le {safeFormatDate(planClosure.closedAt)}
+                      </p>
+                    )}
+                  </div>
+                ) : isPlanApproved ? (
+                  isDirectorUser ? (
+                    <div className="p-3 rounded-xl bg-muted/40 border border-border/70 space-y-3">
+                      {planClosure.isConfirmed ? (
+                        <div className="space-y-1.5 text-[11px]">
+                          <Badge className="bg-emerald-100 text-emerald-800 border-emerald-200">
+                            <CheckCircle2 className="mr-1 h-3 w-3" /> Destruction confirmée par la Directrice
+                          </Badge>
+                          <p className="font-semibold text-foreground">
+                            Date réelle enregistrée : <span className="text-[#1B5C2E]">{safeFormatDate(planClosure.realDestructionDate)}</span>
+                          </p>
+                          {planClosure.confirmedBy && (
+                            <p className="text-[10.5px] text-muted-foreground">Par : {planClosure.confirmedBy}</p>
+                          )}
+                        </div>
+                      ) : (
+                        <>
+                          <div className="space-y-1.5">
+                            <span className="text-[11px] font-bold text-foreground block">
+                              La destruction a-t-elle eu lieu ?
+                            </span>
+                            <div className="grid grid-cols-2 gap-1.5">
+                              <Button
+                                type="button"
+                                size="sm"
+                                variant={destructionHappened === "oui" ? "default" : "outline"}
+                                onClick={() => setDestructionHappened("oui")}
+                                className={`h-7 text-[11px] font-bold cursor-pointer ${
+                                  destructionHappened === "oui" ? "bg-[#1B5C2E] hover:bg-[#144723] text-white" : ""
+                                }`}
+                              >
+                                Oui, réalisée
+                              </Button>
+                              <Button
+                                type="button"
+                                size="sm"
+                                variant={destructionHappened === "non" ? "destructive" : "outline"}
+                                onClick={() => setDestructionHappened("non")}
+                                className="h-7 text-[11px] font-bold cursor-pointer"
+                              >
+                                Non réalisée
+                              </Button>
+                            </div>
+                          </div>
+
+                          {destructionHappened === "oui" && (
+                            <div className="space-y-1">
+                              <label className="text-[11px] font-bold text-foreground block">
+                                Date réelle de destruction <span className="text-red-500">*</span>
+                              </label>
+                              <Input
+                                type="date"
+                                value={realDestructionDate}
+                                onChange={(e) => setRealDestructionDate(e.target.value)}
+                                className="h-8 text-xs bg-background"
+                              />
+                            </div>
+                          )}
+
+                          <Button
+                            size="sm"
+                            onClick={handleDirectorConfirmDestruction}
+                            disabled={isProcessing}
+                            className="w-full h-8 text-xs font-bold bg-[#1B5C2E] hover:bg-[#144723] text-white cursor-pointer"
+                          >
+                            <CheckCircle2 className="mr-1.5 h-3.5 w-3.5" />
+                            {destructionHappened === "oui" ? "Confirmer la destruction" : "Signaler non réalisée"}
+                          </Button>
+                        </>
+                      )}
+
+                      {/* BOUTON SÉPARÉ : CLÔTURER */}
+                      <div className="pt-2 border-t border-border/60">
+                        <Button
+                          size="sm"
+                          variant="outline"
+                          onClick={handleClosePlan}
+                          disabled={isProcessing || (!planClosure.isConfirmed && destructionHappened !== "oui")}
+                          className="w-full h-8 text-xs font-black bg-slate-900 hover:bg-slate-800 text-white border-slate-900 cursor-pointer gap-1.5"
+                        >
+                          <Lock className="h-3.5 w-3.5" />
+                          Clôturer
+                        </Button>
+                      </div>
+                    </div>
+                  ) : (
+                    <div className="p-2.5 rounded-lg bg-purple-50 dark:bg-purple-950/30 border border-purple-200 dark:border-purple-800 text-[11px] text-purple-900 dark:text-purple-200 space-y-0.5">
+                      <p className="font-bold flex items-center gap-1.5">
+                        <Clock className="h-3.5 w-3.5 text-purple-700" />
+                        {planClosure.isConfirmed
+                          ? `Confirmé (${safeFormatDate(planClosure.realDestructionDate)}) — En attente de clôture`
+                          : "En attente de confirmation de la Directrice"}
+                      </p>
+                      <p className="text-[10.5px] text-purple-700 dark:text-purple-300">
+                        La saisie de la date réelle et la clôture sont réservées à la Directrice.
+                      </p>
+                    </div>
+                  )
+                ) : (
+                  <p className="text-[11px] text-muted-foreground italic">
+                    Disponible après approbation du plan par la DLVS.
+                  </p>
+                )}
               </div>
 
             </CardContent>
@@ -948,15 +1398,30 @@ export default function DestructionDetailPage({ params }: { params?: any }) {
                 </div>
               )}
 
-              {plan.status === 'Exécuté' && (
+              {(plan.status === 'Exécuté' || planClosure.isConfirmed) && (
                 <div className="flex items-start gap-2.5">
                   <div className="h-2 w-2 rounded-full bg-red-600 mt-1.5 shrink-0" />
                   <div>
                     <p className="font-semibold text-red-700 dark:text-red-400">
-                      Destruction définitive certifiée
+                      {planClosure.isConfirmed ? "Destruction confirmée par la Directrice" : "Destruction exécutée"}
                     </p>
                     <p className="text-[11px] text-muted-foreground">
-                      {safeFormatDate(plan.execution_date)} • Réf. {plan.certificate_number || 'CERT-DEST'}
+                      Date réelle : {safeFormatDate(planClosure.realDestructionDate || plan.execution_date)}
+                      {planClosure.confirmedBy ? ` • ${planClosure.confirmedBy}` : ""}
+                    </p>
+                  </div>
+                </div>
+              )}
+
+              {planClosure.isClosed && (
+                <div className="flex items-start gap-2.5">
+                  <div className="h-2 w-2 rounded-full bg-slate-900 mt-1.5 shrink-0" />
+                  <div>
+                    <p className="font-semibold text-foreground">
+                      Plan clôturé définitivement
+                    </p>
+                    <p className="text-[11px] text-muted-foreground">
+                      {safeFormatDate(planClosure.closedAt || plan.updated_at)} • Réf. {plan.certificate_number || plan.plan_number}
                     </p>
                   </div>
                 </div>
