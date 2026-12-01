@@ -593,6 +593,7 @@ export function exportDestructionCertificatePDF(certData: {
     quantity: number
     unit: string
     reception_number?: string
+    source_structure?: string
   }>
 }) {
   const doc = new jsPDF()
@@ -686,16 +687,22 @@ export function exportDestructionCertificatePDF(certData: {
   const headers = [
     "N° Lot Déchet",
     "Classification / Désignation",
-    "Récépissé Initial",
+    "Récépissé Initial & Structure Apporteur",
     "Poids du Lot (Kg)"
   ]
 
-  const rows = (certData.items || []).map((item) => [
-    item.batch_number || 'N/A',
-    `${item.waste_type || 'Déchets pharmaceutiques'}${item.commercial_name ? ` (${item.commercial_name})` : ''}`,
-    item.reception_number || 'Bordereau Initial',
-    `${item.quantity} ${item.unit || 'Kg'}`
-  ])
+  const rows = (certData.items || []).map((item) => {
+    const recNum = item.reception_number || "Bordereau Initial"
+    const recWithStructure = item.source_structure
+      ? `${recNum}\n${item.source_structure}`
+      : recNum
+    return [
+      item.batch_number || 'N/A',
+      `${item.waste_type || 'Déchets pharmaceutiques'}${item.commercial_name ? ` (${item.commercial_name})` : ''}`,
+      recWithStructure,
+      `${item.quantity} ${item.unit || 'Kg'}`
+    ]
+  })
 
   const totalQty = (certData.items || []).reduce((acc, i) => acc + (Number(i.quantity) || 0), 0)
   if (certData.items && certData.items.length > 0) {
@@ -713,12 +720,12 @@ export function exportDestructionCertificatePDF(certData: {
     body: rows,
     theme: "striped",
     headStyles: { fillColor: [27, 92, 46], textColor: [255, 255, 255], fontSize: 8.5 },
-    styles: { fontSize: 8, cellPadding: 2.5 },
+    styles: { fontSize: 7.8, cellPadding: 2.5 },
     columnStyles: {
-      0: { cellWidth: 40, fontStyle: 'bold' },
-      1: { cellWidth: 80 },
-      2: { cellWidth: 35 },
-      3: { cellWidth: 27, halign: 'right', fontStyle: 'bold' }
+      0: { cellWidth: 34, fontStyle: 'bold' },
+      1: { cellWidth: 66 },
+      2: { cellWidth: 56 },
+      3: { cellWidth: 26, halign: 'right', fontStyle: 'bold' }
     },
     margin: { left: 14, right: 14 }
   })

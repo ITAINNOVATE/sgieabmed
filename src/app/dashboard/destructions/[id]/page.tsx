@@ -156,7 +156,8 @@ export default function DestructionDetailPage({ params }: { params?: any }) {
           commercial_name: b.commercial_name || "",
           quantity: it?.quantity ?? b.quantity ?? it?.weight ?? b.weight ?? 1,
           unit: b.unit || "Kg",
-          reception_number: b.reception_number || "Bordereau Initial",
+          reception_number: b.reception_number || it?.reception_number || "Bordereau Initial",
+          source_structure: b.source_structure || it?.source_structure || "Dépôt interne ABMeD",
         }
       }),
     })
@@ -1040,9 +1041,9 @@ export default function DestructionDetailPage({ params }: { params?: any }) {
                     <thead className="bg-[#1B5C2E] text-white text-[11px]">
                       <tr>
                         <th className="p-2 border-r border-[#1B5C2E]/30 whitespace-nowrap">N° Lot Déchet</th>
-                        <th className="p-2 border-r border-[#1B5C2E]/30">Structure Apportrice</th>
-                        <th className="p-2 border-r border-[#1B5C2E]/30">Classification & Produits</th>
-                        <th className="p-2 text-right whitespace-nowrap">Poids Détruit (Kg)</th>
+                        <th className="p-2 border-r border-[#1B5C2E]/30">Récépissé Initial &amp; Structure Apporteur</th>
+                        <th className="p-2 border-r border-[#1B5C2E]/30">Classification &amp; Produits</th>
+                        <th className="p-2 text-right whitespace-nowrap">Poids du Lot (Kg)</th>
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-slate-200">
@@ -1052,6 +1053,7 @@ export default function DestructionDetailPage({ params }: { params?: any }) {
                       ).map((item: any, idx: number) => {
                         const b = item?.waste_batch || item || {}
                         const batchNum = b.batch_number || item?.waste_batch_id || `Lot-${idx + 1}`
+                        const recNum = b.reception_number || item?.reception_number || "Bordereau Initial"
                         const source = b.source_structure || item?.source_structure || "Dépôt direct"
                         const wasteType = b.waste_type || item?.waste_type || "Déchet pharmaceutique"
                         const commName = b.commercial_name || item?.commercial_name || ""
@@ -1063,8 +1065,9 @@ export default function DestructionDetailPage({ params }: { params?: any }) {
                             <td className="p-2 font-mono font-bold text-slate-900 border-r border-slate-200 whitespace-nowrap">
                               {batchNum}
                             </td>
-                            <td className="p-2 border-r border-slate-200 text-slate-800 font-medium">
-                              {source}
+                            <td className="p-2 border-r border-slate-200">
+                              <p className="font-mono font-bold text-[11px] text-[#1B5C2E]">{recNum}</p>
+                              <p className="text-[11px] font-semibold text-slate-800">{source}</p>
                             </td>
                             <td className="p-2 border-r border-slate-200">
                               <p className="font-semibold text-slate-900">{wasteType}</p>
