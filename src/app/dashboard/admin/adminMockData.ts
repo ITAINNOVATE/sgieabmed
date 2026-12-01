@@ -1146,7 +1146,8 @@ export const updateUserPassword = async (
   identifier: string,
   newPassword: string,
   newUsername?: string,
-  newEmail?: string
+  newEmail?: string,
+  centerCodeHint?: string
 ): Promise<boolean> => {
   const idLower = identifier.trim().toLowerCase()
   const nowIso = new Date().toISOString()
@@ -1215,24 +1216,55 @@ export const updateUserPassword = async (
         }
       }
 
-      // Si c'est un compte Centre Apporteur, mettre à jour également son mot de passe dans les centres Cloud
-      if (identifier.toUpperCase().includes("CTR-") || identifier.toLowerCase().includes("center-") || effectiveId.toLowerCase().includes("center-")) {
+      // Vérifier systématiquement si ce compte correspond à une Structure / Centre Apporteur (quel que soit le format de l'ID ou l'identifiant choisi)
+      try {
         const centers = await getRegisteredCenters()
-        const targetCenter = centers.find(
-          c =>
-            c.center_code.toLowerCase() === idLower ||
-            c.id === identifier ||
-            c.id === effectiveId ||
-            c.center_code.replace(/[^a-zA-Z0-9]/g, "").toLowerCase() === idLower.replace(/[^a-zA-Z0-9]/g, "")
+        const currSessionRaw = localStorage.getItem(CURRENT_USER_STORAGE_KEY)
+        const currSession = currSessionRaw ? JSON.parse(currSessionRaw) : null
+        const candidateKeys = new Set(
+          [
+            idLower,
+            effectiveId.toLowerCase(),
+            cleanNewUsername,
+            centerCodeHint?.trim().toLowerCase(),
+            targetUser?.matricule?.toLowerCase(),
+            targetUser?.username?.toLowerCase(),
+            currSession?.matricule?.toLowerCase(),
+            currSession?.username?.toLowerCase(),
+          ].filter(Boolean) as string[]
         )
+        const candidateCompact = new Set(
+          Array.from(candidateKeys).map(k => k.replace(/[^a-z0-9]/g, ""))
+        )
+
+        const targetCenter = centers.find((c) => {
+          const cCode = (c.center_code || "").toLowerCase()
+          const cId = (c.id || "").toLowerCase()
+          const cUser = (c.username || "").toLowerCase()
+          const cEmail = (c.email || "").toLowerCase()
+          const cCompact = cCode.replace(/[^a-z0-9]/g, "")
+          return (
+            candidateKeys.has(cCode) ||
+            candidateKeys.has(cId) ||
+            (cUser && candidateKeys.has(cUser)) ||
+            (cEmail && candidateKeys.has(cEmail)) ||
+            (cCompact && candidateCompact.has(cCompact))
+          )
+        })
+
         if (targetCenter) {
           await saveCenter({
             ...targetCenter,
             password: newPassword,
+            username: cleanNewUsername || targetCenter.username || targetCenter.center_code,
+            ...(cleanNewEmail ? { email: cleanNewEmail } : {}),
             has_changed_password: true,
             must_change_password: false,
+            last_login: nowIso,
           })
         }
+      } catch (centerErr) {
+        console.warn("Erreur mise à jour mot de passe centre apporteur:", centerErr)
       }
     } catch (e) {}
   }
@@ -1363,9 +1395,12 @@ export const authenticateUser = async (identifier: string, passwordAttempt: stri
       const cCode = (c.center_code || "").toLowerCase()
       const cCodeCompact = cCode.replace(/[^a-zA-Z0-9]/g, "").toLowerCase()
       const cEmail = (c.email || "").toLowerCase()
+      const cUsername = (c.username || "").toLowerCase()
       return (
         cCode === idLowerClean ||
         cCodeCompact === idCompact ||
+        (cUsername && cUsername === idLowerClean) ||
+        (cUsername && normalize(cUsername) === idNormClean) ||
         cEmail === idLowerClean ||
         normalize(c.center_code) === idNormClean ||
         normalize(c.name) === idNormClean
@@ -1377,14 +1412,50 @@ export const authenticateUser = async (identifier: string, passwordAttempt: stri
         return { success: false, error: "Le compte de votre établissement a été suspendu par l'ABMed. Contactez le service déchets/échantillons." }
       }
 
+      // Vérifier si un override cloud/local plus récent existe dans USR-CRED / overrides (ex: mot de passe changé avant ce correctif)
+      let effectiveCenterPassword = matchedCenter.password
+      let effectiveHasChanged = matchedCenter.has_changed_password
+      let effectiveMustChange = matchedCenter.must_change_password
+      let effectiveUsername = matchedCenter.username || matchedCenter.center_code
+
+      try {
+        const supabase = createClient()
+        const { data: credRow } = await supabase
+          .from("waste_movements")
+          .select("observations, date")
+          .eq("mvt_number", `USR-CRED-${matchedCenter.id}`)
+          .maybeSingle()
+
+        if (credRow?.observations) {
+          const credObj = JSON.parse(credRow.observations)
+          const centerTime = matchedCenter.updated_at ? new Date(matchedCenter.updated_at).getTime() : 0
+          const credTime = (credObj.updated_at || credRow.date) ? new Date(credObj.updated_at || credRow.date).getTime() : 0
+          if (credObj.password && (credTime >= centerTime || credObj.must_change_password === false)) {
+            effectiveCenterPassword = credObj.password
+            if (credObj.must_change_password === false) {
+              effectiveHasChanged = true
+              effectiveMustChange = false
+            }
+            if (credObj.username) effectiveUsername = credObj.username
+          }
+        }
+      } catch {}
+
       const defaultPass = getCenterDefaultPassword(matchedCenter.center_code)
-      const centerPassword = matchedCenter.password || defaultPass
+      const centerPassword = effectiveCenterPassword || defaultPass
       const cleanAttempt = (passwordAttempt || "").trim()
 
-      // Si le centre a personnalisé son mot de passe (différent du mot de passe par défaut), c'est son nouveau mot de passe qui fait foi
-      const hasCustomCenterPass = matchedCenter.has_changed_password === true || (matchedCenter.password && matchedCenter.password !== defaultPass && matchedCenter.must_change_password === false)
+      // Si la structure a déjà personnalisé son mot de passe, SEUL son nouveau mot de passe fait foi (et on ne redemande plus le changement)
+      const hasCustomCenterPass =
+        effectiveHasChanged === true ||
+        effectiveMustChange === false ||
+        (Boolean(effectiveCenterPassword) &&
+          effectiveCenterPassword !== defaultPass &&
+          effectiveCenterPassword !== "AbMed@2026!" &&
+          effectiveMustChange !== true)
+
       const isMatch = hasCustomCenterPass
-        ? (passwordAttempt === matchedCenter.password || cleanAttempt === matchedCenter.password!.trim())
+        ? (passwordAttempt === centerPassword || cleanAttempt === centerPassword.trim())
         : (
             passwordAttempt === centerPassword || 
             passwordAttempt === defaultPass || 
@@ -1395,11 +1466,16 @@ export const authenticateUser = async (identifier: string, passwordAttempt: stri
           )
 
       if (!isMatch) {
-        return { success: false, error: "Mot de passe incorrect pour ce centre apporteur." }
+        return {
+          success: false,
+          error: hasCustomCenterPass
+            ? "Mot de passe incorrect. Veuillez saisir votre mot de passe personnel enregistré."
+            : "Mot de passe incorrect pour ce centre apporteur.",
+        }
       }
 
-      // Première connexion obligatoire : tant que le centre n'a pas personnalisé son mot de passe
-      const isFirstLogin = !hasCustomCenterPass || matchedCenter.must_change_password === true
+      // Première connexion obligatoire UNIQUEMENT si le centre n'a pas encore défini son mot de passe personnel
+      const isFirstLogin = !hasCustomCenterPass
 
       const centerUser: User = {
         id: matchedCenter.id,
@@ -1411,7 +1487,7 @@ export const authenticateUser = async (identifier: string, passwordAttempt: stri
         role: "Centre Apporteur",
         phone: matchedCenter.phone || "",
         email: matchedCenter.email || `${matchedCenter.center_code.toLowerCase()}@portail-abmed.bj`,
-        username: matchedCenter.center_code,
+        username: effectiveUsername,
         photo_url: "/avatar.png",
         status: "Actif",
         created_at: matchedCenter.created_at || new Date().toISOString(),
@@ -1420,7 +1496,7 @@ export const authenticateUser = async (identifier: string, passwordAttempt: stri
         login_attempts: 0,
         locked_until: null,
         must_change_password: isFirstLogin,
-        initial_password: defaultPass,
+        ...(isFirstLogin ? { initial_password: defaultPass } : {}),
         password: centerPassword,
       }
 

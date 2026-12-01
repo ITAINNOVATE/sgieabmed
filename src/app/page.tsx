@@ -123,7 +123,13 @@ export default function LoginPage({
     setChangingPassword(true)
 
     try {
-      await updateUserPassword(pendingUser.id, newPassword, finalUsername)
+      await updateUserPassword(
+        pendingUser.id,
+        newPassword,
+        finalUsername,
+        pendingUser.email,
+        pendingUser.matricule || pendingUser.username
+      )
 
       const updatedUser: AdminUser = {
         ...pendingUser,

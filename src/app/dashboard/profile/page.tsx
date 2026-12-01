@@ -155,7 +155,13 @@ export default function ProfilePage() {
     }
     setSavingPwd(true)
     try {
-      await updateUserPassword(profile.id, newPassword, cleanUsername, email.trim() || profile.email)
+      await updateUserPassword(
+        profile.id,
+        newPassword,
+        cleanUsername,
+        email.trim() || profile.email,
+        profile.matricule || profile.username
+      )
       const updated: UserProfile = {
         ...profile,
         username: cleanUsername,

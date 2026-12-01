@@ -16,6 +16,7 @@ export interface Center {
   contact_person?: string
   phone?: string
   email?: string
+  username?: string // Identifiant personnalisé éventuel choisi par la structure
   password?: string // Mot de passe d'accès pour le centre
   account_status?: "Actif" | "Suspendu"
   last_login?: string
@@ -179,11 +180,21 @@ export async function getRegisteredCenters(): Promise<Center[]> {
           cloudCenters.forEach((c: Center) => {
             if (c.center_code) {
               const existing = centerMap.get(c.center_code)
+              const existingTime = existing?.updated_at ? new Date(existing.updated_at).getTime() : 0
+              const cloudTime = c.updated_at ? new Date(c.updated_at).getTime() : 0
+              const preferExisting = Boolean(existing && existingTime > cloudTime)
+              const merged = preferExisting ? { ...c, ...existing } : { ...(existing || c), ...c }
+              const hasChanged =
+                merged.has_changed_password === true ||
+                merged.must_change_password === false ||
+                existing?.has_changed_password === true ||
+                c.has_changed_password === true
               centerMap.set(c.center_code, {
-                ...(existing || c),
-                ...c,
-                password: c.password || existing?.password || getCenterDefaultPassword(c.center_code),
-                account_status: c.account_status || existing?.account_status || "Actif",
+                ...merged,
+                password: merged.password || getCenterDefaultPassword(c.center_code),
+                has_changed_password: hasChanged ? true : merged.has_changed_password,
+                must_change_password: hasChanged ? false : merged.must_change_password,
+                account_status: merged.account_status || "Actif",
               })
             }
           })
@@ -194,9 +205,9 @@ export async function getRegisteredCenters(): Promise<Center[]> {
     // B. Récupérer les centres individuels synchronisés (type = 'Synchronisation Centre')
     const { data: syncMvts } = await supabase
       .from("waste_movements")
-      .select("batch, observations, created_at")
+      .select("batch, observations, date, created_at")
       .eq("type", "Synchronisation Centre")
-      .order("created_at", { ascending: true })
+      .order("date", { ascending: true })
 
     if (Array.isArray(syncMvts) && syncMvts.length > 0) {
       syncMvts.forEach((m: any) => {
@@ -205,21 +216,50 @@ export async function getRegisteredCenters(): Promise<Center[]> {
           const code = item.center_code || m.batch
           if (!code) return
           const existing = centerMap.get(code)
+          const existingTime = existing?.updated_at ? new Date(existing.updated_at).getTime() : 0
+          const itemTime = (item.updated_at || m.date || m.created_at) ? new Date(item.updated_at || m.date || m.created_at).getTime() : 0
+          const preferExisting = Boolean(existing && existingTime > itemTime)
+
+          const defaultPwd = getCenterDefaultPassword(code)
+          const resolvedPassword = preferExisting
+            ? (existing?.password || item.password || defaultPwd)
+            : (item.password || existing?.password || defaultPwd)
+
+          const resolvedHasChanged = preferExisting
+            ? (existing?.has_changed_password ?? item.has_changed_password)
+            : (item.has_changed_password !== undefined ? item.has_changed_password : existing?.has_changed_password)
+
+          const resolvedMustChange = preferExisting
+            ? (existing?.must_change_password ?? item.must_change_password)
+            : (item.must_change_password !== undefined ? item.must_change_password : existing?.must_change_password)
+
+          const inferredChanged =
+            resolvedHasChanged === true ||
+            resolvedMustChange === false ||
+            (Boolean(resolvedPassword) && resolvedPassword !== defaultPwd && resolvedMustChange !== true)
+
           const c: Center = {
             id: item.id || existing?.id || `center-${Date.now()}-${Math.random()}`,
             center_code: code,
             name: item.name || existing?.name || "Centre sans nom",
             center_type: item.center_type || existing?.center_type || "Officine privée de pharmacie",
+            ifu_number: item.ifu_number ?? existing?.ifu_number ?? "",
             city: item.city || existing?.city || "Cotonou",
             country: item.country || existing?.country || "Bénin",
             address: item.address ?? existing?.address ?? "",
             contact_person: item.contact_person ?? existing?.contact_person ?? "",
             phone: item.phone ?? existing?.phone ?? "",
             email: item.email ?? existing?.email ?? "",
-            password: item.password || existing?.password || getCenterDefaultPassword(code),
+            username: preferExisting ? (existing?.username ?? item.username) : (item.username ?? existing?.username),
+            password: resolvedPassword,
+            has_changed_password: inferredChanged ? true : false,
+            must_change_password: inferredChanged ? false : (resolvedMustChange ?? true),
             account_status: item.account_status || existing?.account_status || "Actif",
+            last_login: item.last_login || existing?.last_login,
             created_at: item.created_at || existing?.created_at || m.created_at || new Date().toISOString(),
-            updated_at: item.updated_at || m.created_at || new Date().toISOString(),
+            updated_at: preferExisting
+              ? (existing?.updated_at || item.updated_at || m.date || m.created_at || new Date().toISOString())
+              : (item.updated_at || m.date || m.created_at || new Date().toISOString()),
           }
           centerMap.set(c.center_code, c)
         } catch {}
@@ -388,6 +428,7 @@ export async function saveCenter(centerData: Partial<Center>): Promise<Center> {
     contact_person: centerData.contact_person ?? target?.contact_person ?? "",
     phone: centerData.phone ?? target?.phone ?? "",
     email: centerData.email ?? target?.email ?? "",
+    username: centerData.username ?? target?.username,
     password: centerData.password || target?.password || getCenterDefaultPassword(centerCode),
     has_changed_password: centerData.has_changed_password !== undefined 
       ? centerData.has_changed_password 

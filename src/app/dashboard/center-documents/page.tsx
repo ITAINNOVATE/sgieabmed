@@ -40,63 +40,8 @@ interface PublicDocument {
   summary: string
 }
 
-const PUBLIC_DOCUMENTS: PublicDocument[] = [
-  {
-    id: "pub-doc-1",
-    title: "Guide National de Tri & Conditionnement des Déchets Pharmaceutiques",
-    category: "Guide & Bonnes Pratiques",
-    code: "ABMED-GUIDE-DECH-2026",
-    version: "v3.2",
-    date: "2026-01-15",
-    file_size: "2.4 Mo",
-    description: "Manuel officiel décrivant les 4 catégories de tri, les normes de suremballage, les fûts homologués et les règles de scellé.",
-    summary: "Ce document détaille les spécifications imposées par l'ABMeD pour le conditionnement des médicaments périmés : emballages étanches pour les liquides, cartons scotchés pour les formes solides, et récipients sécurisés pour les cytotoxiques et stupéfiants."
-  },
-  {
-    id: "pub-doc-2",
-    title: "Procédure Officielle de Soumission des Échantillons pour Contrôle LNC",
-    category: "Guide & Bonnes Pratiques",
-    code: "ABMED-PRO-ECH-LNC",
-    version: "v2.0",
-    date: "2026-02-10",
-    file_size: "1.8 Mo",
-    description: "Protocole à suivre par les officines, grossistes et fabricants pour le dépôt des échantillons d'enregistrement ou de libération de lots.",
-    summary: "Ce protocole régit les volumes minimums de prélèvement, les fiches suiveuses requises, les conditions de maintien de la chaîne du froid (+2°C à +8°C) et les délais de restitution des certificats d'analyse."
-  },
-  {
-    id: "pub-doc-3",
-    title: "Bordereau Officiel de Déclaration Préalable de Déchets (Modèle Vierge)",
-    category: "Modèles & Formulaires",
-    code: "FORM-BORD-DECL-01",
-    version: "v2026",
-    date: "2026-01-01",
-    file_size: "650 Ko",
-    description: "Modèle standard de bordereau de déclaration à remplir et signer avant tout dépôt auprès de l'ABMeD.",
-    summary: "Formulaire normalisé comportant l'identification de l'établissement apporteur, la liste des lots avec DCI, forme galénique, quantité, poids estimé et motif d'élimination."
-  },
-  {
-    id: "pub-doc-4",
-    title: "Arrêté Portant Fixation des Modalités de Neutralisation et Incinération",
-    category: "Réglementation & Lois",
-    code: "ARR-MIN-SANTE-2024-418",
-    version: "Officiel",
-    date: "2024-09-12",
-    file_size: "1.2 Mo",
-    description: "Texte de loi encadrant l'interdiction de rejet des médicaments et produits chimiques dans l'environnement.",
-    summary: "Cadre légal républicain prévoyant les sanctions applicables aux dépôts sauvages et fixant les obligations de délivrance des attestations officielles de destruction par l'ABMeD."
-  },
-  {
-    id: "pub-doc-5",
-    title: "Protocole Spécifique : Stupéfiants, Psychotropes et Cytotoxiques",
-    category: "Réglementation & Lois",
-    code: "ABMED-SEC-RISK-CAT4",
-    version: "v1.4",
-    date: "2025-11-20",
-    file_size: "1.5 Mo",
-    description: "Mesures renforcées de sécurisation, décompte contradictoire et escorte pour les produits sous contrôle international.",
-    summary: "Prescriptions rigoureuses imposant la présence d'un pharmacien assermenté lors du scellage des fûts de catégorie 4 et le pesage sous contrôle d'un inspecteur."
-  }
-]
+// Aucun document fictif : seuls les documents officiels publiés par l'ABMeD seront affichés ici
+const PUBLIC_DOCUMENTS: PublicDocument[] = []
 
 interface PersonalDocument {
   id: string
@@ -801,64 +746,74 @@ export default function CenterDocumentsPage() {
 
         {/* ─── ONGLET 2 : DOCUMENTS PUBLICS & RÉGLEMENTAIRES ─── */}
         <TabsContent value="public" className="space-y-3 mt-0">
-          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">
-            {filteredPublicDocs.map((doc) => (
-              <Card 
-                key={doc.id} 
-                className="rounded-xl border border-border/70 shadow-2xs hover:shadow-sm transition-all overflow-hidden flex flex-col justify-between"
-              >
-                <div className="p-4 space-y-2.5">
-                  <div className="flex items-start justify-between gap-2">
-                    <div className="p-2 rounded-lg bg-blue-50 text-blue-700 dark:bg-blue-950/40">
-                      <BookOpen className="h-4 w-4" />
+          {filteredPublicDocs.length === 0 ? (
+            <Card className="p-8 text-center rounded-xl border border-dashed border-border/70">
+              <BookOpen className="h-10 w-10 text-muted-foreground/40 mx-auto mb-2" />
+              <p className="font-bold text-foreground text-sm">Aucun document officiel publié pour le moment</p>
+              <p className="text-xs text-muted-foreground mt-1 max-w-md mx-auto">
+                Dès que l&apos;ABMeD mettra en ligne des guides, procédures ou documents réglementaires officiels, ils apparaîtront automatiquement ici.
+              </p>
+            </Card>
+          ) : (
+            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">
+              {filteredPublicDocs.map((doc) => (
+                <Card 
+                  key={doc.id} 
+                  className="rounded-xl border border-border/70 shadow-2xs hover:shadow-sm transition-all overflow-hidden flex flex-col justify-between"
+                >
+                  <div className="p-4 space-y-2.5">
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="p-2 rounded-lg bg-blue-50 text-blue-700 dark:bg-blue-950/40">
+                        <BookOpen className="h-4 w-4" />
+                      </div>
+                      <Badge variant="outline" className="text-[10px] font-semibold">
+                        {doc.category}
+                      </Badge>
                     </div>
-                    <Badge variant="outline" className="text-[10px] font-semibold">
-                      {doc.category}
-                    </Badge>
+
+                    <div>
+                      <span className="text-[10px] font-mono text-muted-foreground uppercase font-bold tracking-wider">
+                        {doc.code} • {doc.version}
+                      </span>
+                      <h3 className="text-xs font-black text-foreground leading-snug mt-0.5">
+                        {doc.title}
+                      </h3>
+                    </div>
+
+                    <p className="text-[11px] text-muted-foreground leading-relaxed line-clamp-3">
+                      {doc.description}
+                    </p>
+
+                    <div className="flex items-center justify-between text-[10px] text-muted-foreground pt-1 border-t border-border/40">
+                      <span>Date : {doc.date}</span>
+                      <span className="font-mono font-semibold">{doc.file_size}</span>
+                    </div>
                   </div>
 
-                  <div>
-                    <span className="text-[10px] font-mono text-muted-foreground uppercase font-bold tracking-wider">
-                      {doc.code} • {doc.version}
-                    </span>
-                    <h3 className="text-xs font-black text-foreground leading-snug mt-0.5">
-                      {doc.title}
-                    </h3>
+                  <div className="p-3 bg-muted/20 border-t border-border/50 flex items-center justify-between gap-2">
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      onClick={() => setPreviewDoc(doc)}
+                      className="text-xs h-7.5 px-2.5 font-semibold gap-1"
+                    >
+                      <Eye className="h-3 w-3 text-blue-600" />
+                      Aperçu
+                    </Button>
+
+                    <Button
+                      size="sm"
+                      onClick={() => handleDownloadPublic(doc)}
+                      className="text-xs h-7.5 px-3 font-bold bg-blue-600 hover:bg-blue-700 text-white gap-1 shadow-2xs"
+                    >
+                      <Download className="h-3 w-3" />
+                      Télécharger
+                    </Button>
                   </div>
-
-                  <p className="text-[11px] text-muted-foreground leading-relaxed line-clamp-3">
-                    {doc.description}
-                  </p>
-
-                  <div className="flex items-center justify-between text-[10px] text-muted-foreground pt-1 border-t border-border/40">
-                    <span>Date : {doc.date}</span>
-                    <span className="font-mono font-semibold">{doc.file_size}</span>
-                  </div>
-                </div>
-
-                <div className="p-3 bg-muted/20 border-t border-border/50 flex items-center justify-between gap-2">
-                  <Button
-                    variant="outline"
-                    size="sm"
-                    onClick={() => setPreviewDoc(doc)}
-                    className="text-xs h-7.5 px-2.5 font-semibold gap-1"
-                  >
-                    <Eye className="h-3 w-3 text-blue-600" />
-                    Aperçu
-                  </Button>
-
-                  <Button
-                    size="sm"
-                    onClick={() => handleDownloadPublic(doc)}
-                    className="text-xs h-7.5 px-3 font-bold bg-blue-600 hover:bg-blue-700 text-white gap-1 shadow-2xs"
-                  >
-                    <Download className="h-3 w-3" />
-                    Télécharger
-                  </Button>
-                </div>
-              </Card>
-            ))}
-          </div>
+                </Card>
+              ))}
+            </div>
+          )}
         </TabsContent>
       </Tabs>
 
