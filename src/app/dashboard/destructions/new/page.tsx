@@ -87,42 +87,162 @@ function DestructionPlanFormContent() {
     },
   })
 
-  // 1. Charger les lots de déchets
+  // 1. Charger uniquement les lots de déchets disponibles (en excluant tout lot déjà rattaché à un plan antérieur)
   useEffect(() => {
     async function fetchWasteBatches() {
-      let localAvailable: any[] = []
+      const cleanEditRef = (editQuery || "").trim().toLowerCase()
+      const isSameAsEditedPlan = (p: any) => {
+        if (!cleanEditRef) return false
+        return (
+          String(p?.plan_number || "").trim().toLowerCase() === cleanEditRef ||
+          String(p?.id || "").trim().toLowerCase() === cleanEditRef
+        )
+      }
+
+      // A. Collecter tous les plans de destruction actifs (non rejetés / non annulés) en local et sur Supabase
+      const allPlans: any[] = []
+      try {
+        const storedPlans = localStorage.getItem("destruction_plans_custom_v1")
+        if (storedPlans) {
+          const parsedPlans = JSON.parse(storedPlans)
+          if (Array.isArray(parsedPlans)) allPlans.push(...parsedPlans)
+        }
+      } catch (e) {}
+
+      try {
+        const { data: remotePlans } = await supabase
+          .from("destruction_plans")
+          .select("id, plan_number, status, items_data")
+        if (Array.isArray(remotePlans)) {
+          remotePlans.forEach((rp: any) => {
+            if (!allPlans.some((lp) => lp.plan_number === rp.plan_number || lp.id === rp.id)) {
+              allPlans.push(rp)
+            }
+          })
+        }
+      } catch (e) {}
+
+      // B. Construire l'ensemble des lots déjà réservés dans d'autres plans antérieurs (hors plan actuellement édité)
+      const reservedPlanNumbers = new Set<string>()
+      const reservedBatchKeys = new Set<string>()
+      const currentEditedPlanKeys = new Set<string>()
+      const currentEditedPlanNumbers = new Set<string>()
+
+      allPlans.forEach((p: any) => {
+        const st = String(p?.status || "").trim().toLowerCase()
+        if (st === "rejeté" || st === "rejete" || st === "annulé" || st === "annule") {
+          return
+        }
+
+        const pItems = Array.isArray(p?.items) && p.items.length > 0
+          ? p.items
+          : (Array.isArray(p?.items_data) ? p.items_data : [])
+
+        if (isSameAsEditedPlan(p)) {
+          if (p.plan_number) currentEditedPlanNumbers.add(String(p.plan_number).trim().toLowerCase())
+          pItems.forEach((it: any) => {
+            const wb = it?.waste_batch || it || {}
+            if (it?.waste_batch_id) currentEditedPlanKeys.add(String(it.waste_batch_id))
+            if (wb.id) currentEditedPlanKeys.add(String(wb.id))
+            if (wb.batch_number) currentEditedPlanKeys.add(String(wb.batch_number))
+          })
+          return
+        }
+
+        if (p.plan_number) reservedPlanNumbers.add(String(p.plan_number).trim().toLowerCase())
+        pItems.forEach((it: any) => {
+          const wb = it?.waste_batch || it || {}
+          if (it?.waste_batch_id) reservedBatchKeys.add(String(it.waste_batch_id))
+          if (wb.id) reservedBatchKeys.add(String(wb.id))
+          if (wb.batch_number) reservedBatchKeys.add(String(wb.batch_number))
+        })
+      })
+
+      const isBatchEligible = (b: any): boolean => {
+        if (!b) return false
+        const st = String(b.status || "").trim().toLowerCase()
+        if (st === "détruit" || st === "detruit" || st === "archivé" || st === "archive" || b.destruction_date) {
+          return false
+        }
+
+        const bId = b.id ? String(b.id) : ""
+        const bNum = b.batch_number ? String(b.batch_number) : ""
+        const bPlanRef = String(b.destruction_plan_ref || "").trim().toLowerCase()
+
+        // En mode édition, autoriser les lots qui appartiennent déjà au plan en cours de modification
+        if (
+          isEditMode &&
+          (
+            (bPlanRef && (bPlanRef === cleanEditRef || currentEditedPlanNumbers.has(bPlanRef))) ||
+            (bId && currentEditedPlanKeys.has(bId)) ||
+            (bNum && currentEditedPlanKeys.has(bNum))
+          )
+        ) {
+          return true
+        }
+
+        // Exclure tout lot déjà pris dans un plan antérieur (par statut, par référence de plan, ou par liste items_data)
+        if (st === "en attente de destruction") {
+          return false
+        }
+        if (bPlanRef && (reservedPlanNumbers.has(bPlanRef) || bPlanRef !== "")) {
+          return false
+        }
+        if ((bId && reservedBatchKeys.has(bId)) || (bNum && reservedBatchKeys.has(bNum))) {
+          return false
+        }
+        return true
+      }
+
+      // C. Charger les lots locaux et filtrer
+      let localBatches: any[] = []
       try {
         const stored = localStorage.getItem("waste_batches_custom_v1")
         if (stored) {
           const parsed = JSON.parse(stored)
           if (Array.isArray(parsed)) {
-            localAvailable = parsed.filter((b: any) => b.status !== "Détruit")
-            setWasteBatches(localAvailable)
+            localBatches = parsed.filter(isBatchEligible)
+            setWasteBatches(localBatches)
           }
         }
       } catch (e) {}
 
-      // Récupération Supabase
+      // D. Charger les lots Supabase (filtrés en base pour éviter la limite 1000 lignes)
       try {
-        const { data } = await supabase
+        let query = supabase
           .from("waste_batches")
           .select("*")
           .neq("status", "Détruit")
-        
-        if (data && data.length > 0) {
-          const mergedMap = new Map()
-          localAvailable.forEach((b: any) => mergedMap.set(b.batch_number || b.id, b))
-          data.forEach((cb: any) => {
-            mergedMap.set(cb.batch_number || cb.id, cb)
-          })
-          setWasteBatches(Array.from(mergedMap.values()))
+          .neq("status", "Archivé")
+          .order("created_at", { ascending: false })
+          .limit(5000)
+
+        if (!isEditMode) {
+          query = query.neq("status", "En attente de destruction")
         }
+
+        const { data } = await query
+
+        const mergedMap = new Map<string, any>()
+        localBatches.forEach((b: any) => mergedMap.set(b.batch_number || b.id, b))
+        if (data && data.length > 0) {
+          data.forEach((cb: any) => {
+            const key = cb.batch_number || cb.id
+            if (isBatchEligible(cb)) {
+              mergedMap.set(key, cb)
+            } else {
+              // Si Supabase confirme que le lot est déjà pris ou détruit, le retirer même s'il était en cache local
+              mergedMap.delete(key)
+            }
+          })
+        }
+        setWasteBatches(Array.from(mergedMap.values()))
       } catch (err) {
         console.warn("Supabase fetch waste batches notice:", err)
       }
     }
     fetchWasteBatches()
-  }, [supabase])
+  }, [supabase, editQuery, isEditMode])
 
   // 2. Charger le plan existant si en mode modification
   useEffect(() => {
