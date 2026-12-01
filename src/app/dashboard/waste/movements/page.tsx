@@ -153,38 +153,69 @@ export default function WasteMovementsPage() {
         })
       } catch (e) {}
 
+      const isExcludedTechnicalOrAuditRecord = (m: any): boolean => {
+        if (!m) return true
+        const mNum = String(m.mvt_number || '').trim().toUpperCase()
+        const mType = String(m.type || '').trim().toLowerCase()
+        const mWasteType = String(m.waste_type || '').trim().toLowerCase()
+        const mSource = String(m.source_structure || '').trim().toLowerCase()
+
+        if (
+          mType.includes('journal audit') ||
+          mType.includes("journal d'audit") ||
+          mType.includes('journal connexion') ||
+          mType.includes('journal de connexion') ||
+          mType.includes('audit') ||
+          mType.includes('connexion') ||
+          mType.includes('cloud_kv') ||
+          mType.includes('synchronisation') ||
+          mType.includes('colis dissous') ||
+          mType.includes('créneau') ||
+          mType.includes('creneau') ||
+          mType.includes('rendez-vous') ||
+          mWasteType === 'authentification' ||
+          mSource === 'session utilisateur' ||
+          mNum.startsWith('AUD-') ||
+          mNum.startsWith('LOG-') ||
+          mNum.startsWith('KV-') ||
+          mNum.startsWith('CTR-SYNC-') ||
+          mNum.startsWith('USR-CRED-') ||
+          mNum.startsWith('DISSOLVED-') ||
+          mNum.startsWith('SCHED-') ||
+          mNum.startsWith('APP-')
+        ) {
+          return true
+        }
+        return false
+      }
+
       // 3. Charger d'éventuels mouvements manuels personnalisés
       try {
         const customMvts = JSON.parse(localStorage.getItem('waste_movements_custom_v1') || '[]')
         customMvts.forEach((m: any) => {
+          if (isExcludedTechnicalOrAuditRecord(m)) return
           if (!dynamicMovements.some((dm) => dm.id === m.id || dm.mvt_number === m.mvt_number)) {
             dynamicMovements.push(m)
           }
         })
       } catch (e) {}
 
-      // Charger également la table Supabase waste_movements (en excluant les enregistrements techniques de synchronisation)
+      // Charger également la table Supabase waste_movements (en excluant formellement les journaux d'audit, de connexion et enregistrements techniques)
       try {
         const supabase = createClient()
-        const { data: dbMvts } = await supabase.from('waste_movements').select('*').order('date', { ascending: false })
+        const { data: dbMvts } = await supabase
+          .from('waste_movements')
+          .select('*')
+          .neq('type', 'Journal Audit')
+          .neq('type', 'Journal Connexion')
+          .neq('type', 'CLOUD_KV_SYNC')
+          .neq('type', 'Synchronisation Centre')
+          .neq('type', 'Synchronisation Compte')
+          .neq('type', 'Colis dissous')
+          .order('date', { ascending: false })
         if (dbMvts && dbMvts.length > 0) {
           dbMvts.forEach((m: any) => {
-            const mNum = m.mvt_number || ''
-            const mType = m.type || ''
-            if (
-              mType === 'CLOUD_KV_SYNC' ||
-              mType === 'Synchronisation Centre' ||
-              mType === 'Synchronisation Compte' ||
-              mType === 'Colis dissous' ||
-              mNum.startsWith('KV-') ||
-              mNum.startsWith('CTR-SYNC-') ||
-              mNum.startsWith('USR-CRED-') ||
-              mNum.startsWith('DISSOLVED-') ||
-              mNum.startsWith('SCHED-') ||
-              mNum.startsWith('APP-')
-            ) {
-              return
-            }
+            if (isExcludedTechnicalOrAuditRecord(m)) return
             if (!dynamicMovements.some((dm) => dm.id === m.id || dm.mvt_number === m.mvt_number)) {
               dynamicMovements.push(m)
             }
