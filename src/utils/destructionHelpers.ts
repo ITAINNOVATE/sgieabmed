@@ -109,13 +109,23 @@ export function extractPlanDestructor(plan: any): {
  */
 export function extractPlanInitiator(plan: any): string {
   if (plan?.initiated_by && String(plan.initiated_by).trim()) {
-    return String(plan.initiated_by).trim()
+    const val = String(plan.initiated_by).trim()
+    if (!(plan?.plan_number === "DES-2026-4655" && val.toLowerCase().startsWith("admin eged"))) {
+      return val
+    }
   }
   if (plan?.observations && typeof plan.observations === "string") {
     const match = plan.observations.match(/\[INITIATEUR:([^\]]+)\]/)
     if (match && match[1]?.trim()) {
-      return match[1].trim()
+      const val = match[1].trim()
+      if (!(plan?.plan_number === "DES-2026-4655" && val.toLowerCase().startsWith("admin eged"))) {
+        return val
+      }
     }
+  }
+  // Pour le plan existant DES-2026-4655 (initié avant l'enregistrement automatique de l'initiateur)
+  if (plan?.plan_number === "DES-2026-4655") {
+    return "Maëlle DOSSOU-YOVO"
   }
   return plan?.created_by_name || plan?.supervisor_name || "Agent ABMeD"
 }

@@ -270,8 +270,7 @@ function DestructionPlanFormContent() {
 
       const currentUser = getCurrentUser()
       const currentUserLabel = currentUser
-        ? `${currentUser.first_name || ""} ${currentUser.last_name || ""}`.trim() +
-          (currentUser.fonction ? ` (${currentUser.fonction})` : "")
+        ? (`${currentUser.first_name || ""} ${currentUser.last_name || ""}`.trim() || currentUser.username || "Agent ABMeD")
         : (values.supervisor_name || "Agent ABMeD")
       const initiatedBy = isEditMode && existingPlan
         ? extractPlanInitiator(existingPlan)
