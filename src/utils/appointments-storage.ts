@@ -423,6 +423,16 @@ export interface BookAppointmentInput {
 }
 
 /**
+ * Vérifie si la date d'un créneau de réception (YYYY-MM-DD) est antérieure à aujourd'hui.
+ */
+export function isScheduleDatePassed(dateStr?: string | null): boolean {
+  if (!dateStr) return false
+  const now = new Date()
+  const todayStr = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`
+  return String(dateStr).slice(0, 10) < todayStr
+}
+
+/**
  * Réserve un créneau pour un centre :
  * - Déduit automatiquement le nombre de places restantes sur la journée
  * - Si le nombre de réservations atteint la capacité maximale, marque la journée comme "Complet"
@@ -442,6 +452,14 @@ export async function bookAppointment(
   }
 
   const sched = schedules[schedIdx]
+
+  // Bloquer toute réservation si la date du créneau est déjà passée
+  if (isScheduleDatePassed(sched.date)) {
+    return {
+      success: false,
+      error: `La date du créneau (${sched.date}) est déjà passée. Les réservations sont fermées.`
+    }
+  }
   const appointments = await getAppointments()
 
   // Vérifier si le centre a déjà un rendez-vous actif sur ce même créneau

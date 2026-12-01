@@ -44,6 +44,7 @@ import {
   getAppointments,
   bookAppointment,
   cancelAppointment,
+  isScheduleDatePassed,
   updateAppointmentStatus,
   clearAllAppointmentsData,
   normalizeToIsoDate
@@ -386,6 +387,10 @@ function AppointmentsContent() {
 
   // OUVERTURE MODAL RÉSERVATION
   const handleOpenBookModal = (schedule: ReceptionSchedule) => {
+    if (isScheduleDatePassed(schedule.date)) {
+      toast.error(`La date du ${schedule.date} est déjà passée. La réservation n'est plus disponible.`)
+      return
+    }
     setSelectedSchedule(schedule)
     if (schedule.reception_type.includes("Échantillon") && !schedule.reception_type.includes("Déchet")) {
       setBookType("Échantillons")
@@ -783,7 +788,9 @@ function AppointmentsContent() {
                 const actualBooked = stats?.bookedCount ?? sched.booked_count
                 const schedApps = stats?.appointments ?? []
                 const remaining = Math.max(0, sched.max_capacity - actualBooked)
+                const isPast = isScheduleDatePassed(sched.date)
                 const isFull = remaining === 0 || sched.status === "Complet" || actualBooked >= sched.max_capacity
+                const isBookingDisabled = isFull || isPast
                 const pct = Math.round((actualBooked / sched.max_capacity) * 100)
 
                 // Vérifier si le centre connecté a déjà réservé ce jour
@@ -809,6 +816,8 @@ function AppointmentsContent() {
                     className={`rounded-xl border shadow-2xs transition-all overflow-hidden flex flex-col justify-between ${
                       alreadyBookedByMe
                         ? "border-emerald-500 bg-emerald-50/20 dark:bg-emerald-950/20"
+                        : isPast
+                        ? "border-border/60 bg-muted/25 opacity-75"
                         : isFull
                         ? "border-border/60 bg-muted/10 opacity-80"
                         : "border-border/70 hover:border-primary/50"
@@ -872,7 +881,11 @@ function AppointmentsContent() {
                           </div>
 
                           <div className="flex justify-between items-center mt-1 text-[11px]">
-                            {isFull ? (
+                            {isPast ? (
+                              <Badge className="bg-slate-200 text-slate-600 dark:bg-slate-800 dark:text-slate-400 border-0 text-[10px] font-bold">
+                                Date passée
+                              </Badge>
+                            ) : isFull ? (
                               <Badge className="bg-red-100 text-red-800 border-0 text-[10px] font-bold">
                                 Session Complète
                               </Badge>
@@ -882,7 +895,7 @@ function AppointmentsContent() {
                               </span>
                             )}
                             <span className="text-muted-foreground text-[10px]">
-                              {sched.status}
+                              {isPast ? "Clôturé" : sched.status}
                             </span>
                           </div>
                         </div>
@@ -923,16 +936,16 @@ function AppointmentsContent() {
                         ) : (
                           <Button
                             size="sm"
-                            disabled={isFull}
+                            disabled={isBookingDisabled}
                             onClick={() => handleOpenBookModal(sched)}
-                            className={`w-full text-xs font-bold gap-1.5 cursor-pointer ${
-                              isFull
-                                ? "opacity-50 cursor-not-allowed bg-muted text-muted-foreground"
-                                : "bg-emerald-600 hover:bg-emerald-700 text-white shadow-xs"
+                            className={`w-full text-xs font-bold gap-1.5 ${
+                              isBookingDisabled
+                                ? "opacity-60 cursor-not-allowed bg-slate-200 text-slate-500 border border-slate-300 dark:bg-muted dark:text-muted-foreground hover:bg-slate-200"
+                                : "bg-emerald-600 hover:bg-emerald-700 text-white shadow-xs cursor-pointer"
                             }`}
                           >
                             <CalendarDays className="h-3.5 w-3.5" />
-                            {isFull ? "Complet" : "Réserver pour mon Centre"}
+                            {isPast ? "Date passée — Réservation fermée" : isFull ? "Complet" : "Réserver pour mon Centre"}
                           </Button>
                         )
                       ) : (
@@ -954,10 +967,14 @@ function AppointmentsContent() {
                             <Button
                               variant="outline"
                               size="sm"
-                              disabled={isFull}
+                              disabled={isBookingDisabled}
                               onClick={() => handleOpenBookModal(sched)}
-                              className="text-xs h-7.5 px-2 font-bold text-emerald-700 hover:bg-emerald-50"
-                              title="Inscrire manuellement un centre apporteur"
+                              className={`text-xs h-7.5 px-2 font-bold ${
+                                isBookingDisabled
+                                  ? "opacity-50 cursor-not-allowed bg-slate-100 text-slate-400 border-slate-200"
+                                  : "text-emerald-700 hover:bg-emerald-50 cursor-pointer"
+                              }`}
+                              title={isPast ? "Date passée : inscription fermée" : "Inscrire manuellement un centre apporteur"}
                             >
                               + Inscrire
                             </Button>
