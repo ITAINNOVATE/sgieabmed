@@ -175,7 +175,7 @@ export default function SettingsClient({ settings }: SettingsClientProps) {
   const [officialEmail, setOfficialEmail] = useState(
     (settings?.official_email as string) ?? 'contact@abmed.bj',
   )
-  const [phone, setPhone] = useState((settings?.phone as string) ?? '+229 01 21 30 00 00')
+  const [phone, setPhone] = useState((settings?.phone as string) ?? '+229 01 51 45 79 87')
 
   // ── Sécurité (Réservé Admin Système) ──────────────────────────────────────
   const [sessionDuration, setSessionDuration] = useState(

@@ -729,9 +729,9 @@ export default function RegisterPortalPage() {
                 </div>
               </div>
               <div className="text-[11px] text-muted-foreground flex items-center gap-4">
-                <span className="font-semibold text-foreground">+229 21 30 00 00</span>
+                <span className="font-semibold text-foreground">+229 01 51 45 79 87</span>
                 <span>•</span>
-                <span className="font-semibold text-foreground">support@abmed.bj</span>
+                <span className="font-semibold text-foreground">contact.abmed@gouv.bj</span>
               </div>
             </div>
 

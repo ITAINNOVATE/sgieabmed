@@ -362,7 +362,7 @@ export default function PublicWasteVerifyPage({
           <div className="border-t border-border/50 pt-4 text-xs text-muted-foreground space-y-1">
             <p className="font-semibold text-slate-700 dark:text-slate-300">Contact ABMed :</p>
             <p>Direction de la Réglementation et des Déchets Pharmaceutiques</p>
-            <p>Cotonou, République du Bénin | Tél : (+229) 21 30 00 00</p>
+            <p>Cotonou, République du Bénin | Tél : +229 01 51 45 79 87 | contact.abmed@gouv.bj</p>
           </div>
         </div>
       </div>

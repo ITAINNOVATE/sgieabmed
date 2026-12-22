@@ -608,8 +608,8 @@ export default function LoginPage({
               </div>
             </div>
             <div className="flex flex-col text-[10px] text-right font-medium text-muted-foreground shrink-0 space-y-0.5">
-              <span className="flex items-center gap-1 justify-end"><Phone className="h-3 w-3 text-[#1B5C2E]" /> +229 21 30 00 00</span>
-              <span className="flex items-center gap-1 justify-end"><Mail className="h-3 w-3 text-[#1B5C2E]" /> support@abmed.bj</span>
+              <span className="flex items-center gap-1 justify-end"><Phone className="h-3 w-3 text-[#1B5C2E]" /> +229 01 51 45 79 87</span>
+              <span className="flex items-center gap-1 justify-end"><Mail className="h-3 w-3 text-[#1B5C2E]" /> contact.abmed@gouv.bj</span>
             </div>
           </div>
 
