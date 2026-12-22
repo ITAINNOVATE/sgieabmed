@@ -2,6 +2,17 @@
 
 import { createClient as createServerClient } from '@/utils/supabase/server'
 import { createClient as createStandaloneClient } from '@supabase/supabase-js'
+import { randomBytes } from 'crypto'
+
+function generateSecureTempPassword(length = 12): string {
+  const charset = 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789@#$!'
+  const bytes = randomBytes(length)
+  let out = ''
+  for (let i = 0; i < length; i++) {
+    out += charset[bytes[i] % charset.length]
+  }
+  return `Ab@${out}`
+}
 
 // STANDALONE CLIENT FOR CREATING USERS WITHOUT LOGGING OUT THE ADMIN
 function getStandaloneClient() {
@@ -56,8 +67,8 @@ export async function createUserAction(payload: {
   try {
     await verifyAdmin()
 
-    // 1. Generate a temporary password
-    const tempPass = 'Temp-' + Math.floor(100000 + Math.random() * 900000)
+    // 1. Generate a cryptographically secure temporary password
+    const tempPass = generateSecureTempPassword(12)
 
     // 2. Sign up the user via the standalone client (so session cookies are not set/modified)
     const standaloneSupabase = getStandaloneClient()

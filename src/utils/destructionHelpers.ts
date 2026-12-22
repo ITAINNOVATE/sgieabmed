@@ -1,4 +1,5 @@
 import type { SupabaseClient } from "@supabase/supabase-js"
+import { computeIntegrityHash } from "@/utils/security-crypto"
 
 /**
  * Statuts de plan indiquant que le plan est approuvé (sortie de stock effectuée) ou exécuté.
@@ -309,6 +310,20 @@ export async function executeAutomaticStockExitForPlan(params: {
   const mvtPrefix = eventType === "approval" ? "MVT-APPR" : "MVT-DEST"
   const cleanRef = String(planNumber || "PLAN").replace(/[^A-Za-z0-9-]/g, "")
 
+  const signatureHash = await computeIntegrityHash(
+    eventType === "approval" ? "SIG-APPR" : "SIG-DEST",
+    {
+      planNumber,
+      certificateNumber,
+      eventType,
+      totalWeight,
+      itemCount: items.length,
+      destructor: destructor.structure,
+      actor: actorName || plan.supervisor_name || "Responsable ABMeD",
+      timestampIso,
+    }
+  )
+
   const consolidatedMovement = {
     id: `${mvtPrefix.toLowerCase()}-${cleanRef}`,
     mvt_number: `${mvtPrefix}-${cleanRef}`,
@@ -327,7 +342,7 @@ export async function executeAutomaticStockExitForPlan(params: {
     certificate_number: certificateNumber,
     source_structure: "Multi-structures / Plan consolidé",
     reception_number: planNumber,
-    signature_hash: `SIG-${eventType === "approval" ? "APPR" : "DEST"}-${certificateNumber}`,
+    signature_hash: signatureHash,
     observations:
       eventType === "approval"
         ? `Plan de destruction ${planNumber} approuvé. Sortie automatique de ${items.length} lot(s) (${totalWeight} Kg) du stock actif.`

@@ -67,6 +67,7 @@ export default function RegisterPortalPage() {
   const [showPassword, setShowPassword] = useState(false)
   const [showConfirmPassword, setShowConfirmPassword] = useState(false)
   const [acceptTerms, setAcceptTerms] = useState(true)
+  const [honeypot, setHoneypot] = useState("")
 
   // Submission state
   const [loading, setLoading] = useState(false)
@@ -75,6 +76,18 @@ export default function RegisterPortalPage() {
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault()
+
+    // Protection anti-bot (honeypot) & anti-spam (délai minimum entre 2 créations)
+    if (honeypot.trim() !== "") {
+      return
+    }
+    try {
+      const lastReg = Number(localStorage.getItem("eged_last_center_register_ts") || "0")
+      if (lastReg && Date.now() - lastReg < 30000) {
+        toast.error("Veuillez patienter quelques secondes avant de soumettre une nouvelle inscription.")
+        return
+      }
+    } catch {}
 
     if (!structureName.trim()) {
       toast.error("Veuillez renseigner le nom officiel de votre établissement.")
@@ -111,8 +124,13 @@ export default function RegisterPortalPage() {
       return
     }
 
-    if (!password || password.length < 6) {
-      toast.error("Le mot de passe doit comporter au moins 6 caractères.")
+    if (!password || password.length < 8) {
+      toast.error("Le mot de passe doit comporter au moins 8 caractères.")
+      return
+    }
+
+    if (!/[A-Z]/.test(password) || !/[0-9]/.test(password)) {
+      toast.error("Le mot de passe doit contenir au moins une lettre majuscule et un chiffre.")
       return
     }
 
@@ -173,10 +191,14 @@ export default function RegisterPortalPage() {
 
       setCurrentUser(centerUser)
 
-      // Cookie de session Next.js
+      // Cookie de session Next.js durci
       if (typeof document !== "undefined") {
-        document.cookie = `eged_user_logged=true; path=/; max-age=86400; SameSite=Lax`
+        const secureFlag = window.location.protocol === "https:" ? "; Secure" : ""
+        document.cookie = `eged_user_logged=true; path=/; max-age=86400; SameSite=Lax${secureFlag}`
       }
+      try {
+        localStorage.setItem("eged_last_center_register_ts", String(Date.now()))
+      } catch {}
 
       // Traces d'audit
       recordLoginLog(saved.center_code, "Connexion")
@@ -555,10 +577,24 @@ export default function RegisterPortalPage() {
 
                   {/* BLOC 3 : MOT DE PASSE DE CONNEXION */}
                   <div className="space-y-3 pt-2">
+                    {/* Champ honeypot anti-robot caché aux humains */}
+                    <input
+                      type="text"
+                      name="website"
+                      value={honeypot}
+                      onChange={(e) => setHoneypot(e.target.value)}
+                      tabIndex={-1}
+                      autoComplete="off"
+                      aria-hidden="true"
+                      className="hidden"
+                    />
                     <h3 className="text-xs font-bold uppercase tracking-wider text-muted-foreground flex items-center gap-1.5 border-b border-border/40 pb-1.5">
                       <Lock className="h-3.5 w-3.5 text-emerald-600" />
                       3. Sécurité de votre compte
                     </h3>
+                    <p className="text-[11px] text-muted-foreground">
+                      Minimum 8 caractères incluant au moins une lettre majuscule et un chiffre.
+                    </p>
 
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                       

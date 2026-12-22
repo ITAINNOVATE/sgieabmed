@@ -1,5 +1,36 @@
 import { jsPDF } from 'jspdf';
 
+/**
+ * Échappe strictement les caractères HTML spéciaux pour prévenir toute injection XSS
+ * dans les documents générés dynamiquement (iframe/popup d'impression).
+ */
+function escapeHtml(value: unknown): string {
+  if (value === null || value === undefined) return '';
+  return String(value)
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
+/**
+ * Valide l'URL d'une image (uniquement data:image/*, https://, http:// ou chemin relatif sûr).
+ */
+function sanitizeImageUrl(url: string | undefined): string {
+  if (!url) return '';
+  const trimmed = url.trim();
+  if (
+    trimmed.startsWith('data:image/') ||
+    trimmed.startsWith('https://') ||
+    trimmed.startsWith('http://') ||
+    trimmed.startsWith('/')
+  ) {
+    return escapeHtml(trimmed);
+  }
+  return '';
+}
+
 export type LabelFormat = '50x30' | '60x40' | '100x70' | 'A4';
 
 export interface LabelData {
@@ -224,6 +255,7 @@ export function renderWasteA4Html(item: LabelData, qrUrl: string, dateStr: strin
   const locStr = item.location?.raw || (
     item.location?.salle ? `${item.location.salle} — ${item.location.zone || ''} ${item.location.armoire ? '(' + item.location.armoire + ')' : ''}` : 'Local Déchets Central'
   );
+  const safeQrUrl = sanitizeImageUrl(qrUrl);
 
   return `
     <div class="a4-waste-placard" style="border: 2px solid #DC2626; border-radius: 8px; padding: 5mm 6mm; display: flex; flex-direction: column; justify-content: space-between; box-shadow: none; background: white;">
@@ -243,7 +275,7 @@ export function renderWasteA4Html(item: LabelData, qrUrl: string, dateStr: strin
         <div style="text-align: right; display: flex; flex-direction: column; align-items: flex-end;">
           <div style="width: 40px; height: 40px;">${egedLogoSvg}</div>
           <div style="font-size: 7pt; font-weight: 700; color: #64748B; font-family: monospace; margin-top: 1mm;">eGED-ABMed • SGIE</div>
-          <div style="font-size: 7pt; color: #94A3B8;">Émis le : <strong>${dateStr}</strong></div>
+          <div style="font-size: 7pt; color: #94A3B8;">Émis le : <strong>${escapeHtml(dateStr)}</strong></div>
         </div>
       </div>
 
@@ -252,14 +284,14 @@ export function renderWasteA4Html(item: LabelData, qrUrl: string, dateStr: strin
         <div>
           <span style="font-size: 8pt; font-weight: 800; color: #991B1B; text-transform: uppercase; letter-spacing: 0.5px;">N° IDENTIFIANT DU LOT DÉCHET :</span>
           <div style="font-size: 18pt; font-weight: 900; color: #0F172A; font-family: monospace; letter-spacing: 1px; margin-top: 0.5mm;">
-            ${item.itemNumber}
+            ${escapeHtml(item.itemNumber)}
           </div>
-          ${ex.receptionNumber ? `<div style="font-size: 7.5pt; color: #64748B; margin-top: 0.5mm;">Réf. Réception : <strong>${ex.receptionNumber}</strong></div>` : ''}
+          ${ex.receptionNumber ? `<div style="font-size: 7.5pt; color: #64748B; margin-top: 0.5mm;">Réf. Réception : <strong>${escapeHtml(ex.receptionNumber)}</strong></div>` : ''}
         </div>
 
         <div style="text-align: right;">
           <span style="display: inline-block; padding: 2mm 5mm; border-radius: 9999px; font-size: 9.5pt; font-weight: 900; text-transform: uppercase; letter-spacing: 0.4px; border: 1.5px solid ${statusInfo.hex}; color: ${statusInfo.hex}; background: white; box-shadow: 0 1px 2px rgba(0,0,0,0.05);">
-            ● ${item.status || 'Déclaré'}
+            ● ${escapeHtml(item.status || 'Déclaré')}
           </span>
         </div>
       </div>
@@ -278,27 +310,27 @@ export function renderWasteA4Html(item: LabelData, qrUrl: string, dateStr: strin
             <table style="width: 100%; font-size: 8pt; border-collapse: collapse; line-height: 1.5;">
               <tr>
                 <td style="color: #64748B; font-weight: 600; width: 44%; padding: 1.2mm 0; white-space: nowrap;">Classification :</td>
-                <td style="color: #0F172A; font-weight: 800;">${ex.category || item.productName}</td>
+                <td style="color: #0F172A; font-weight: 800;">${escapeHtml(ex.category || item.productName)}</td>
               </tr>
               <tr>
                 <td style="color: #64748B; font-weight: 600; padding: 1.2mm 0; white-space: nowrap;">Dénomination :</td>
-                <td style="color: #0F172A; font-weight: 700;">${item.productName || 'Non spécifié'}</td>
+                <td style="color: #0F172A; font-weight: 700;">${escapeHtml(item.productName || 'Non spécifié')}</td>
               </tr>
               <tr>
                 <td style="color: #64748B; font-weight: 600; padding: 1.2mm 0; white-space: nowrap;">N° Lot d'origine :</td>
-                <td style="color: #0F172A; font-weight: 700; font-family: monospace;">${ex.originalBatch || item.batchNumber || '—'}</td>
+                <td style="color: #0F172A; font-weight: 700; font-family: monospace;">${escapeHtml(ex.originalBatch || item.batchNumber || '—')}</td>
               </tr>
               <tr>
                 <td style="color: #64748B; font-weight: 600; padding: 1.2mm 0; white-space: nowrap;">Quantité / Poids :</td>
-                <td style="color: #B91C1C; font-weight: 900; font-size: 13pt;">${ex.weight || '1 Kg'}</td>
+                <td style="color: #B91C1C; font-weight: 900; font-size: 13pt;">${escapeHtml(ex.weight || '1 Kg')}</td>
               </tr>
               <tr>
                 <td style="color: #64748B; font-weight: 600; padding: 1.2mm 0; white-space: nowrap;">Conditionnement :</td>
-                <td style="color: #0F172A; font-weight: 600;">${ex.packaging || 'Fûts / Cartons scellés'}</td>
+                <td style="color: #0F172A; font-weight: 600;">${escapeHtml(ex.packaging || 'Fûts / Cartons scellés')}</td>
               </tr>
               <tr>
                 <td style="color: #64748B; font-weight: 600; padding: 1.2mm 0; white-space: nowrap;">Motif de rejet :</td>
-                <td style="color: #0F172A; font-weight: 600;">${ex.motive || 'Péremption / Non-conformité'}</td>
+                <td style="color: #0F172A; font-weight: 600;">${escapeHtml(ex.motive || 'Péremption / Non-conformité')}</td>
               </tr>
             </table>
           </div>
@@ -311,23 +343,23 @@ export function renderWasteA4Html(item: LabelData, qrUrl: string, dateStr: strin
             <table style="width: 100%; font-size: 8pt; border-collapse: collapse; line-height: 1.5;">
               <tr>
                 <td style="color: #64748B; font-weight: 600; width: 44%; padding: 1.2mm 0; white-space: nowrap;">Structure Source :</td>
-                <td style="color: #0F172A; font-weight: 800;">${ex.sourceStructure || 'Interne ABMed'}</td>
+                <td style="color: #0F172A; font-weight: 800;">${escapeHtml(ex.sourceStructure || 'Interne ABMed')}</td>
               </tr>
               <tr>
                 <td style="color: #64748B; font-weight: 600; padding: 1.2mm 0; white-space: nowrap;">Apporteur / Déposant :</td>
-                <td style="color: #0F172A; font-weight: 600;">${ex.depositorName || 'Admin EGED'} ${ex.depositorPhone ? '(' + ex.depositorPhone + ')' : ''}</td>
+                <td style="color: #0F172A; font-weight: 600;">${escapeHtml(ex.depositorName || 'Admin EGED')} ${ex.depositorPhone ? '(' + escapeHtml(ex.depositorPhone) + ')' : ''}</td>
               </tr>
               <tr>
                 <td style="color: #64748B; font-weight: 600; padding: 1.2mm 0; white-space: nowrap;">Emplacement Magasin :</td>
-                <td style="color: #0F5C4A; font-weight: 800; font-family: monospace;">${locStr}</td>
+                <td style="color: #0F5C4A; font-weight: 800; font-family: monospace;">${escapeHtml(locStr)}</td>
               </tr>
               <tr>
                 <td style="color: #64748B; font-weight: 600; padding: 1.2mm 0; white-space: nowrap;">Plan de Destruction :</td>
-                <td style="color: #7E22CE; font-weight: 800; font-family: monospace;">${ex.destructionPlan || 'En attente de planification'}</td>
+                <td style="color: #7E22CE; font-weight: 800; font-family: monospace;">${escapeHtml(ex.destructionPlan || 'En attente de planification')}</td>
               </tr>
               <tr>
                 <td style="color: #64748B; font-weight: 600; padding: 1.2mm 0; white-space: nowrap;">Date d'entrée :</td>
-                <td style="color: #0F172A; font-weight: 600;">${ex.declarationDate || dateStr}</td>
+                <td style="color: #0F172A; font-weight: 600;">${escapeHtml(ex.declarationDate || dateStr)}</td>
               </tr>
             </table>
           </div>
@@ -345,7 +377,7 @@ export function renderWasteA4Html(item: LabelData, qrUrl: string, dateStr: strin
             
             <!-- CODE QR GÉANT (92mm x 92mm) -->
             <div style="background: white; border: 1.5px solid #CBD5E1; border-radius: 8px; padding: 3mm; width: 92mm; height: 92mm; display: flex; align-items: center; justify-content: center; box-shadow: 0 1px 3px rgba(0,0,0,0.1);">
-              <img src="${qrUrl}" alt="QR Code Récapitulatif Déchet" style="width: 100%; height: 100%; object-fit: contain;" />
+              <img src="${safeQrUrl}" alt="QR Code Récapitulatif Déchet" style="width: 100%; height: 100%; object-fit: contain;" />
             </div>
 
             <div style="font-size: 7.5pt; font-weight: 800; color: #0F172A; margin-top: 3mm; line-height: 1.4; max-width: 85mm;">
@@ -388,6 +420,7 @@ export function renderWasteA4Html(item: LabelData, qrUrl: string, dateStr: strin
 export function renderLabelHtml(item: LabelData, type: 'sample' | 'waste', qrUrl: string, dateStr: string): string {
   const isWaste = type === 'waste';
   const statusInfo = getStatusColor(item.status);
+  const safeQrUrl = sanitizeImageUrl(qrUrl);
   
   const headerTheme = isWaste 
     ? { title: 'LOT DE DÉCHETS PHARMACEUTIQUES', subtitle: 'eGED-ABMed • Contrôle & Élimination', border: 'border-orange-500' }
@@ -408,8 +441,8 @@ export function renderLabelHtml(item: LabelData, type: 'sample' | 'waste', qrUrl
           <p style="margin: 0.5px 0 0 0; font-size: 4pt; color: #64748B; font-weight: 600; text-transform: uppercase; letter-spacing: 0.2px;">Plateforme nationale de gestion des échantillons</p>
         </div>
         <div style="text-align: right; font-size: 4.5pt; color: #64748B; font-weight: 600; line-height: 1.1;">
-          <div>N°: ${item.itemNumber}</div>
-          <div>Le: ${dateStr}</div>
+          <div>N°: ${escapeHtml(item.itemNumber)}</div>
+          <div>Le: ${escapeHtml(dateStr)}</div>
         </div>
       </div>
       
@@ -418,7 +451,7 @@ export function renderLabelHtml(item: LabelData, type: 'sample' | 'waste', qrUrl
         <!-- QR Code gauche -->
         <div style="display: flex; flex-direction: column; align-items: center; justify-content: center; flex-shrink: 0;">
           <div style="background: white; border: 0.1mm solid #CBD5E1; border-radius: 0.6mm; padding: 0.4mm;" class="lbl-qr">
-            <img src="${qrUrl}" style="width: 100%; height: 100%; object-fit: contain;" alt="QR Code Récapitulatif" />
+            <img src="${safeQrUrl}" style="width: 100%; height: 100%; object-fit: contain;" alt="QR Code Récapitulatif" />
           </div>
           <span style="font-size: 3.5pt; font-weight: 700; color: #64748B; margin-top: 0.6mm; text-transform: uppercase; letter-spacing: 0.1px;">Scanner récapitulatif</span>
         </div>
@@ -426,18 +459,18 @@ export function renderLabelHtml(item: LabelData, type: 'sample' | 'waste', qrUrl
         <!-- Informations droite -->
         <div style="display: flex; flex-direction: column; justify-content: center; flex: 1; min-width: 0; height: 100%;">
           <h2 class="lbl-product-name" style="margin: 0 0 0.6mm 0; font-weight: 800; color: #0F172A; text-transform: uppercase; line-height: 1.1; overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; word-break: break-all;">
-            ${item.productName}
+            ${escapeHtml(item.productName)}
           </h2>
           
           <div class="lbl-details" style="color: #334155; font-weight: 500; line-height: 1.1;">
             ${!isWaste ? `
-              <div><strong>DCI :</strong> ${item.dci || '-'}</div>
-              <div><strong>Lot :</strong> ${item.batchNumber} • <strong>Périm :</strong> ${item.expiryDate || '-'}</div>
-              <div><strong>Dosage :</strong> ${item.dosage || '-'} • <strong>Forme :</strong> ${item.presentation || '-'}</div>
+              <div><strong>DCI :</strong> ${escapeHtml(item.dci || '-')}</div>
+              <div><strong>Lot :</strong> ${escapeHtml(item.batchNumber)} • <strong>Périm :</strong> ${escapeHtml(item.expiryDate || '-')}</div>
+              <div><strong>Dosage :</strong> ${escapeHtml(item.dosage || '-')} • <strong>Forme :</strong> ${escapeHtml(item.presentation || '-')}</div>
             ` : `
-              <div><strong>Catégorie :</strong> ${item.extraData?.category || 'Non spécifié'}</div>
-              <div><strong>Déclaré le :</strong> ${item.extraData?.declarationDate || '-'}</div>
-              <div><strong>Plan Destr. :</strong> ${item.extraData?.destructionPlan || 'Aucun'}</div>
+              <div><strong>Catégorie :</strong> ${escapeHtml(item.extraData?.category || 'Non spécifié')}</div>
+              <div><strong>Déclaré le :</strong> ${escapeHtml(item.extraData?.declarationDate || '-')}</div>
+              <div><strong>Plan Destr. :</strong> ${escapeHtml(item.extraData?.destructionPlan || 'Aucun')}</div>
             `}
           </div>
 
@@ -445,13 +478,13 @@ export function renderLabelHtml(item: LabelData, type: 'sample' | 'waste', qrUrl
           <div style="display: flex; justify-content: space-between; align-items: center; margin-top: 1mm; gap: 1mm;">
             <div class="lbl-loc-box" style="background: #F8FAFC; border: 0.1mm solid #E2E8F0; border-radius: 0.5mm; color: #475569; font-weight: 700; font-family: monospace; display: flex; gap: 1.5mm;">
               ${item.location ? `
-                <span>S:${item.location.salle || '?'}-Z:${item.location.zone || '?'}</span>
-                <span>A:${item.location.armoire || '?'}-E:${item.location.etagere || '?'}</span>
+                <span>S:${escapeHtml(item.location.salle || '?')}-Z:${escapeHtml(item.location.zone || '?')}</span>
+                <span>A:${escapeHtml(item.location.armoire || '?')}-E:${escapeHtml(item.location.etagere || '?')}</span>
               ` : `<span>Loc: Non spécifié</span>`}
             </div>
             
             <div class="lbl-badge ${statusInfo.bg}" style="border: 0.1mm solid; border-radius: 9999px; font-weight: 800; text-transform: uppercase; white-space: nowrap;">
-              ${statusInfo.text}
+              ${escapeHtml(statusInfo.text)}
             </div>
           </div>
         </div>

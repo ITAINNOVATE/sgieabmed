@@ -20,7 +20,13 @@ export async function login(formData: FormData) {
   }
 
   const cookieStore = await cookies()
-  cookieStore.set('eged_user_logged', 'true', { path: '/', maxAge: 86400, sameSite: 'lax' })
+  cookieStore.set('eged_user_logged', 'true', {
+    path: '/',
+    maxAge: 86400,
+    sameSite: 'lax',
+    httpOnly: true,
+    secure: process.env.NODE_ENV === 'production',
+  })
 
   redirect('/dashboard')
 }

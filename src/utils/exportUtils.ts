@@ -1,9 +1,10 @@
 "use client"
 
-import * as XLSX from "xlsx"
+import writeXlsxFile, { type Row } from "write-excel-file/browser"
 import jsPDF from "jspdf"
 import autoTable from "jspdf-autotable"
 import { LOGO_MINISTERE_SANTE_BASE64, LOGO_ABMED_BASE64 } from "./officialLogosBase64"
+import { sanitizeSpreadsheetCell } from "./security-crypto"
 
 /**
  * Dessine l'en-tête officiel réglementaire de l'ABMeD
@@ -56,61 +57,62 @@ export function drawOfficialDocumentHeader(
   doc.text(title, 105, 34.8, { align: "center" })
 }
 
-// 1. Export CSV
+// 1. Export CSV (protégé contre l'injection de formules tableur)
 export function exportToCSV(data: any[], headers: string[], filename: string) {
   const csvRows = []
   
   // Add headers
-  csvRows.push(headers.join(","))
+  csvRows.push(headers.map(h => `"${String(sanitizeSpreadsheetCell(h)).replace(/"/g, '""')}"`).join(","))
   
   // Add data rows
   for (const row of data) {
     const values = headers.map(header => {
-      const val = row[header] !== undefined && row[header] !== null ? String(row[header]) : ""
+      const rawVal = row[header] !== undefined && row[header] !== null ? row[header] : ""
+      const safeVal = String(sanitizeSpreadsheetCell(rawVal))
       // Escape double quotes
-      const escaped = val.replace(/"/g, '""')
+      const escaped = safeVal.replace(/"/g, '""')
       return `"${escaped}"`
     })
     csvRows.push(values.join(","))
   }
   
-  const csvContent = "data:text/csv;charset=utf-8,\uFEFF" + csvRows.join("\n")
-  const encodedUri = encodeURI(csvContent)
+  const csvContent = "\uFEFF" + csvRows.join("\n")
+  const blob = new Blob([csvContent], { type: "text/csv;charset=utf-8;" })
+  const url = URL.createObjectURL(blob)
   const link = document.createElement("a")
-  link.setAttribute("href", encodedUri)
+  link.setAttribute("href", url)
   link.setAttribute("download", `${filename}.csv`)
   document.body.appendChild(link)
   link.click()
   document.body.removeChild(link)
+  URL.revokeObjectURL(url)
 }
 
-// 2. Export Excel
+// 2. Export Excel (.xlsx via write-excel-file sécurisé, sans vulnérabilités xlsx@0.18.5)
 export function exportToExcel(data: any[], headers: string[], filename: string) {
-  // Format data for sheet
-  const formattedData = data.map(item => {
-    const obj: Record<string, any> = {}
-    headers.forEach(h => {
-      obj[h] = item[h]
-    })
-    return obj
-  })
+  const headerRow: Row = headers.map((h) => ({
+    value: String(sanitizeSpreadsheetCell(h)),
+    fontWeight: "bold",
+  }))
 
-  const worksheet = XLSX.utils.json_to_sheet(formattedData)
-  const workbook = XLSX.utils.book_new()
-  XLSX.utils.book_append_sheet(workbook, worksheet, "Données")
-  
-  // Generate buffer and trigger download
-  const excelBuffer = XLSX.write(workbook, { bookType: "xlsx", type: "array" })
-  const blob = new Blob([excelBuffer], { type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet;charset=UTF-8" })
-  
-  const url = URL.createObjectURL(blob)
-  const link = document.createElement("a")
-  link.setAttribute("href", url)
-  link.setAttribute("download", `${filename}.xlsx`)
-  document.body.appendChild(link)
-  link.click()
-  document.body.removeChild(link)
-  URL.revokeObjectURL(url)
+  const dataRows: Row[] = data.map((item) =>
+    headers.map((h) => {
+      const safeVal = sanitizeSpreadsheetCell(item[h])
+      if (typeof safeVal === "number" && Number.isFinite(safeVal)) {
+        return { value: safeVal, type: Number }
+      }
+      return { value: String(safeVal), type: String }
+    })
+  )
+
+  const sheetData: Row[] = [headerRow, ...dataRows]
+  const safeFileName = filename.endsWith(".xlsx") ? filename : `${filename}.xlsx`
+
+  void writeXlsxFile(sheetData, { sheet: "Données" })
+    .toFile(safeFileName)
+    .catch((err) => {
+      console.error("Erreur génération export Excel:", err)
+    })
 }
 
 // 3. Export PDF (Generic Table)

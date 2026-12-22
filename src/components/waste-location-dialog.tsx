@@ -12,6 +12,7 @@ import { Badge } from "@/components/ui/badge"
 import { MapPin, CheckCircle2, Loader2, Building2 } from "lucide-react"
 import { WASTE_STORE_NAME, WASTE_ZONES, normalizeWasteLocation } from "@/utils/waste-locations"
 import { broadcastDataMutation } from "@/utils/realtimeBus"
+import { computeIntegrityHash } from "@/utils/security-crypto"
 import { saveGroupedPackageToCloud } from "@/utils/waste-packages-sync"
 
 export interface WasteLocationDialogProps {
@@ -94,21 +95,35 @@ export function WasteLocationDialog({ open, onOpenChange, batch, onSuccess }: Wa
             localStorage.setItem("waste_batches_custom_v1", JSON.stringify(updatedList))
           }
 
-          // C. Enregistrement d'un mouvement d'orientation interne
+          // C. Enregistrement d'un mouvement d'orientation interne avec empreinte SHA-256
           const mvts = JSON.parse(localStorage.getItem("waste_movements_custom_v1") || "[]")
+          const mvtDateIso = new Date().toISOString()
+          const locHash = await computeIntegrityHash("SIG-LOC", {
+            batch: batch.batch_number,
+            origin: batch.current_location || WASTE_STORE_NAME,
+            destination: finalLocation,
+            date: mvtDateIso,
+          })
           const newMvt = {
             id: `mvt-loc-${Date.now()}`,
             mvt_number: `MVT-W-${Date.now().toString().slice(-5)}`,
-            date: new Date().toISOString(),
+            date: mvtDateIso,
             type: "Orientation Magasin Déchets",
             batch: batch.batch_number,
             waste_type: batch.waste_type || "Déchet pharmaceutique",
             quantity: `${batch.quantity || 1} ${batch.unit || "Kg"}`,
-            operator: "Admin EGED",
+            operator: (() => {
+              try {
+                const u = JSON.parse(localStorage.getItem("eged_current_user_v1") || "{}")
+                return `${u.first_name || ""} ${u.last_name || ""}`.trim() || u.name || "Admin EGED"
+              } catch {
+                return "Admin EGED"
+              }
+            })(),
             origin: batch.current_location || WASTE_STORE_NAME,
             destination: finalLocation,
             observations: `Orientation dans ${finalLocation}`,
-            signature_hash: `SIG-LOC-${Date.now().toString().slice(-6)}`,
+            signature_hash: locHash,
           }
           localStorage.setItem("waste_movements_custom_v1", JSON.stringify([newMvt, ...mvts]))
         } catch (localErr) {

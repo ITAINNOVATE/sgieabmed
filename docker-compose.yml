@@ -9,9 +9,9 @@ services:
     environment:
       POSTGRES_DB: ${DB_NAME:-eged_db}
       POSTGRES_USER: ${DB_USER:-eged_admin}
-      POSTGRES_PASSWORD: ${DB_PASSWORD:-ABMed_Secure_Pass_2026}
+      POSTGRES_PASSWORD: ${DB_PASSWORD:?DB_PASSWORD doit être défini dans .env}
     ports:
-      - "${DB_PORT_HOST:-5432}:5432"
+      - "127.0.0.1:${DB_PORT_HOST:-5432}:5432"
     volumes:
       - pgdata:/var/lib/postgresql/data
       # SQL Scripts executed during first initialization (schema, seed, policies)
@@ -40,14 +40,14 @@ services:
       - "${APP_PORT_HOST:-80}:3000"
     environment:
       # Database connection
-      DATABASE_URL: postgres://${DB_USER:-eged_admin}:${DB_PASSWORD:-ABMed_Secure_Pass_2026}@eged-db:5432/${DB_NAME:-eged_db}?schema=public
+      DATABASE_URL: postgres://${DB_USER:-eged_admin}:${DB_PASSWORD:?DB_PASSWORD doit être défini dans .env}@eged-db:5432/${DB_NAME:-eged_db}?schema=public
       
       # Supabase Config (if used as dev/migration client)
       NEXT_PUBLIC_SUPABASE_URL: ${NEXT_PUBLIC_SUPABASE_URL}
       NEXT_PUBLIC_SUPABASE_ANON_KEY: ${NEXT_PUBLIC_SUPABASE_ANON_KEY}
       
       # Security & JWT
-      NEXTAUTH_SECRET: ${NEXTAUTH_SECRET:-ABMed_Session_Token_Secret_2026_Secure_Key}
+      NEXTAUTH_SECRET: ${NEXTAUTH_SECRET:?NEXTAUTH_SECRET doit être défini dans .env}
       NEXTAUTH_URL: ${APP_URL:-http://localhost}
       
       # Storage Path

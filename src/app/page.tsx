@@ -15,7 +15,7 @@ import Link from "next/link"
 import { login } from "./actions/auth"
 import { 
   authenticateUser, updateUserPassword, setCurrentUser, 
-  User as AdminUser, recordLoginLog, recordAuditLog
+  User as AdminUser, recordLoginLog, recordAuditLog, getSecuritySettings
 } from "@/app/dashboard/admin/adminMockData"
 import { toast } from "sonner"
 import Image from "next/image"
@@ -54,14 +54,55 @@ export default function LoginPage({
     setErrorMsg(null)
     setLoading(true)
 
+    const lockKey = "eged_login_lockout_v1"
+    const idKey = identifier.trim().toLowerCase() || "__global__"
+
     try {
-      const res = await authenticateUser(identifier, password)
-      if (!res.success) {
-        recordLoginLog(identifier, "Échec de connexion")
-        recordAuditLog("Échec de connexion", "Authentification", `Tentative de connexion infructueuse pour "${identifier}"`, identifier)
-        setErrorMsg(res.error || "Identifiants invalides.")
+      // Vérification protection anti-bruteforce (sans impacter les identifiants valides)
+      const secPolicy = await getSecuritySettings().catch(() => ({ max_login_attempts: 5, lockout_duration: 15 }))
+      const maxAttempts = Math.max(3, Number(secPolicy.max_login_attempts) || 5)
+      const lockoutMinutes = Math.max(1, Number(secPolicy.lockout_duration) || 15)
+
+      let lockMap: Record<string, { attempts: number; lockedUntil: number }> = {}
+      try {
+        lockMap = JSON.parse(localStorage.getItem(lockKey) || "{}")
+      } catch {}
+
+      const entry = lockMap[idKey]
+      if (entry && entry.lockedUntil && Date.now() < entry.lockedUntil) {
+        const remainingMin = Math.ceil((entry.lockedUntil - Date.now()) / 60000)
+        setErrorMsg(`Trop de tentatives infructueuses. Compte temporairement verrouillé pendant ${remainingMin} minute(s).`)
         setLoading(false)
         return
+      }
+
+      const res = await authenticateUser(identifier, password)
+      if (!res.success) {
+        const nextAttempts = (entry?.attempts || 0) + 1
+        if (nextAttempts >= maxAttempts) {
+          lockMap[idKey] = {
+            attempts: 0,
+            lockedUntil: Date.now() + lockoutMinutes * 60 * 1000,
+          }
+          try { localStorage.setItem(lockKey, JSON.stringify(lockMap)) } catch {}
+          recordLoginLog(identifier, "Échec de connexion")
+          recordAuditLog("Alerte Sécurité", "Authentification", `Verrouillage temporaire (${lockoutMinutes} min) après ${maxAttempts} échecs pour "${identifier}"`, identifier)
+          setErrorMsg(`Trop de tentatives échouées (${maxAttempts}). Veuillez patienter ${lockoutMinutes} minute(s) avant de réessayer.`)
+        } else {
+          lockMap[idKey] = { attempts: nextAttempts, lockedUntil: 0 }
+          try { localStorage.setItem(lockKey, JSON.stringify(lockMap)) } catch {}
+          recordLoginLog(identifier, "Échec de connexion")
+          recordAuditLog("Échec de connexion", "Authentification", `Tentative de connexion infructueuse (${nextAttempts}/${maxAttempts}) pour "${identifier}"`, identifier)
+          setErrorMsg(`${res.error || "Identifiants invalides."} (${maxAttempts - nextAttempts} tentative(s) restante(s))`)
+        }
+        setLoading(false)
+        return
+      }
+
+      // Réinitialiser le compteur d'échecs dès que l'authentification réussit
+      if (lockMap[idKey]) {
+        delete lockMap[idKey]
+        try { localStorage.setItem(lockKey, JSON.stringify(lockMap)) } catch {}
       }
 
       const user = res.user!
@@ -79,7 +120,8 @@ export default function LoginPage({
 
       setCurrentUser(user)
       if (typeof document !== "undefined") {
-        document.cookie = `eged_user_logged=true; path=/; max-age=86400; SameSite=Lax`
+        const secureFlag = window.location.protocol === "https:" ? "; Secure" : ""
+        document.cookie = `eged_user_logged=true; path=/; max-age=86400; SameSite=Lax${secureFlag}`
       }
       toast.success(`Bienvenue, ${user.first_name} ${user.last_name} !`)
       router.push("/dashboard")
@@ -145,7 +187,8 @@ export default function LoginPage({
       recordAuditLog("Modification", "Sécurité", `Définition des identifiants personnels (${finalUsername}) pour ${pendingUser.first_name} ${pendingUser.last_name}`, `${pendingUser.first_name} ${pendingUser.last_name}`)
 
       if (typeof document !== "undefined") {
-        document.cookie = `eged_user_logged=true; path=/; max-age=86400; SameSite=Lax`
+        const secureFlag = window.location.protocol === "https:" ? "; Secure" : ""
+        document.cookie = `eged_user_logged=true; path=/; max-age=86400; SameSite=Lax${secureFlag}`
       }
 
       toast.success("Vos nouveaux identifiants ont été enregistrés dans la base de données ! Bienvenue sur eGED.")
