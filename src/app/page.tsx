@@ -21,6 +21,7 @@ import { toast } from "sonner"
 import Image from "next/image"
 import dynamic from "next/dynamic"
 import { LOGO_ABMED_B64 } from "@/lib/logoabmed-b64"
+import { HolidayGreetingsBanner } from "@/components/holiday-greetings-banner"
 
 const QRCodeScannerDialog = dynamic(
   () => import("@/components/qrcode-scanner-dialog").then((mod) => mod.QRCodeScannerDialog),
@@ -200,7 +201,9 @@ export default function LoginPage({
   }
 
   return (
-    <div className="flex flex-col lg:flex-row min-h-screen lg:h-screen lg:max-h-screen w-full bg-background overflow-x-hidden lg:overflow-hidden font-sans">
+    <div className="flex flex-col min-h-screen lg:h-screen lg:max-h-screen w-full bg-background overflow-x-hidden lg:overflow-hidden font-sans">
+      <HolidayGreetingsBanner />
+      <div className="flex flex-col lg:flex-row flex-1 min-h-0 w-full overflow-x-hidden lg:overflow-hidden">
       
       {/* ─── CÔTÉ GAUCHE : PRÉSENTATION INSTITUTIONNELLE ABMED & eGED ─── */}
       <div className="w-full lg:w-[58%] bg-white dark:bg-card p-3.5 sm:p-4 lg:p-6 flex flex-col justify-between border-b lg:border-b-0 lg:border-r border-border/60 relative">
@@ -617,6 +620,8 @@ export default function LoginPage({
           <Lock className="h-3 w-3 text-[#1B5C2E]" />
           <span>Accès sécurisé réservé aux utilisateurs autorisés ABMed</span>
         </div>
+
+      </div>
 
       </div>
 

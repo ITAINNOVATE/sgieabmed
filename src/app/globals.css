@@ -214,3 +214,28 @@
     font-size: 17px;
   }
 }
+
+/* ─── BANDEAU DÉFILANT VŒUX INSTITUTIONNELS ABMeD ───────────────────────── */
+@keyframes eged-marquee {
+  0% {
+    transform: translate3d(0, 0, 0);
+  }
+  100% {
+    transform: translate3d(-50%, 0, 0);
+  }
+}
+
+.eged-marquee-track {
+  animation: eged-marquee 34s linear infinite;
+  will-change: transform;
+}
+
+.eged-marquee-track:hover {
+  animation-play-state: paused;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .eged-marquee-track {
+    animation-duration: 90s;
+  }
+}

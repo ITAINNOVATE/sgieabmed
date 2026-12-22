@@ -29,6 +29,7 @@ import {
   recordLoginLog, 
   recordAuditLog 
 } from "@/app/dashboard/admin/adminMockData"
+import { HolidayGreetingsBanner } from "@/components/holiday-greetings-banner"
 
 const BENIN_CITIES = [
   "Cotonou",
@@ -237,6 +238,7 @@ export default function RegisterPortalPage() {
 
   return (
     <div className="min-h-screen bg-linear-to-b from-slate-50 via-slate-100/60 to-emerald-50/20 dark:from-background dark:via-background dark:to-background text-foreground flex flex-col justify-between">
+      <HolidayGreetingsBanner />
       
       {/* ─── EN-TÊTE INSTITUTIONNEL OFFICIEL ─── */}
       <header className="bg-[#003B5C] text-white border-b border-border/40 shadow-xs sticky top-0 z-30">
