@@ -16,6 +16,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@
 import { Input } from '@/components/ui/input'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { createClient } from '@/utils/supabase/client'
+import { broadcastDataMutation } from '@/utils/realtimeBus'
 
 interface Sample {
   id: string
@@ -286,7 +287,7 @@ export default function InventoryDetailPage({ params }: { params: Promise<{ id: 
               quantity: Math.abs(diff),
               source_location: 'Magasin Central Échantillons',
               destination_location: 'Magasin Central Échantillons',
-              operator: 'MARIE ADANDE',
+              operator: (() => { try { const u = JSON.parse(localStorage.getItem('eged_current_user_v1') || '{}'); return `${u.first_name || ''} ${u.last_name || ''}`.trim() || u.name || 'Admin EGED'; } catch { return 'Admin EGED'; } })(),
               reason: `Ajustement inventaire (${inventory.name}) - ${item.discrepancy_reason || 'Écart physique'}`,
               observations: `Stock SI: ${item.system_quantity}, Comptage physique: ${newQty} (Écart: ${diff > 0 ? '+' : ''}${diff})`,
               status: 'Validé',
@@ -319,7 +320,7 @@ export default function InventoryDetailPage({ params }: { params: Promise<{ id: 
           .map(it =>
             supabase
               .from('samples')
-              .update({ quantity: it.physical_quantity ?? 0 })
+              .update({ quantity: it.physical_quantity ?? 0, status: (it.physical_quantity ?? 0) === 0 ? 'Épuisé' : 'Disponible' })
               .eq('sample_number', it.sample!.sample_number)
           ),
         adjustmentMovements.length > 0
@@ -345,7 +346,7 @@ export default function InventoryDetailPage({ params }: { params: Promise<{ id: 
           : Promise.resolve(),
       ]).catch(err => console.warn("Supabase finalize inventory warning:", err))
 
-      toast.success("Inventaire clôturé et quantités réelles mises à jour avec succès !")
+      broadcastDataMutation({ entity: 'inventories,samples,movements', action: 'finalize', id: inventory.id }); toast.success("Inventaire clôturé et quantités réelles mises à jour avec succès !")
       router.push('/dashboard/inventory')
     } catch (err: any) {
       console.error(err)

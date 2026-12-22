@@ -53,72 +53,73 @@ export default function EditSamplePage({ params }: { params: Promise<{ id: strin
 
   useEffect(() => {
     async function fetchSample() {
-      const isWiped = typeof window !== 'undefined' && localStorage.getItem('all_data_wiped') === 'true'
+      const cleanId = decodeURIComponent(resolvedParams.id || "").trim()
       let fallbackData: any = null
+      let overrides: Record<string, any> = {}
 
-      if (!isWiped && typeof window !== 'undefined') {
+      if (typeof window !== 'undefined') {
         try {
+          overrides = JSON.parse(localStorage.getItem('local_sample_overrides') || '{}')
           const historyRecords = JSON.parse(localStorage.getItem('reception_history_records') || '[]')
           for (const rec of historyRecords) {
             const rawDetails = localStorage.getItem('reception_draft_details_' + rec.rec_number)
-            if (rawDetails) {
-              const parsed = JSON.parse(rawDetails)
-              if (parsed.formData && parsed.formData.samples) {
-                parsed.formData.samples.forEach((s: any, idx: number) => {
-                  const sId = `local-sample-${rec.rec_number}-${idx}`
-                  const sNum = `ECH-${rec.rec_number.replace('REC-', '')}-${idx + 1}`
-                  if (sId === resolvedParams.id || sNum === resolvedParams.id || s.id === resolvedParams.id) {
-                    const dciStr = Array.isArray(s.dci_list)
-                      ? s.dci_list.map((d: any) => `${d.dci} ${d.dosage || ''}`).join(', ')
-                      : (s.dci || '')
-                    fallbackData = {
-                      sample_number: sNum,
-                      commercial_name: (s.commercial_name || '').toUpperCase(),
-                      dci: (dciStr || s.commercial_name || '').toUpperCase(),
-                      batch_number: (s.batch || 'LOT-TEMP').toUpperCase(),
-                      quantity: Number(s.qty) || 1,
-                      status: rec.status === 'Finalisé' || rec.status === 'Validée' ? 'Disponible' : (rec.status || 'Disponible'),
-                      expiry_date: s.expiry_date || s.expiryDate || s.exp_date || '2028-12-31',
-                      category: 'Médicaments',
-                    }
-                  }
-                })
+            const samplesList = rawDetails
+              ? (JSON.parse(rawDetails)?.formData?.samples || [])
+              : (Array.isArray(rec.samples_data) ? rec.samples_data : [])
+
+            samplesList.forEach((s: any, idx: number) => {
+              const sId = `local-sample-${rec.rec_number}-${idx}`
+              const sNum = s.sample_number || `ECH-${rec.rec_number.replace('REC-', '')}-${idx + 1}`
+              if (sId === cleanId || sNum === cleanId || s.id === cleanId) {
+                const dciStr = Array.isArray(s.dci_list)
+                  ? s.dci_list.map((d: any) => `${d.dci} ${d.dosage || ''}`).join(', ')
+                  : (s.dci || '')
+                fallbackData = {
+                  sample_number: sNum,
+                  commercial_name: (s.commercial_name || '').toUpperCase(),
+                  dci: (dciStr || s.commercial_name || '').toUpperCase(),
+                  batch_number: (s.batch || s.batch_number || 'LOT-TEMP').toUpperCase(),
+                  quantity: Number(s.qty ?? s.quantity) || 1,
+                  status: rec.status === 'Finalisé' || rec.status === 'Validée' ? 'Disponible' : (rec.status || 'Disponible'),
+                  expiry_date: s.expiry_date || s.expiryDate || s.exp_date || '2028-12-31',
+                  category: s.category || 'Autres',
+                }
               }
-            }
+            })
             if (fallbackData) break
           }
         } catch (e) {}
       }
 
+      try {
+        const { data } = await supabase
+          .from('samples')
+          .select('*')
+          .or(`id.eq.${cleanId},sample_number.eq.${cleanId}`)
+          .maybeSingle()
+        if (data) {
+          fallbackData = {
+            ...(fallbackData || {}),
+            ...data,
+          }
+        }
+      } catch (err) {}
+
       if (fallbackData) {
-        setSampleNumber(fallbackData.sample_number)
+        const ov = overrides[cleanId] || (fallbackData.sample_number ? overrides[fallbackData.sample_number] : null)
+        const merged = ov ? { ...fallbackData, ...ov } : fallbackData
+        setSampleNumber(merged.sample_number || cleanId)
         form.reset({
-          commercial_name: fallbackData.commercial_name || "",
-          dci: fallbackData.dci || "",
-          batch_number: fallbackData.batch_number || "",
-          expiry_date: fallbackData.expiry_date || "",
-          status: fallbackData.status || "Disponible",
-          quantity: fallbackData.quantity ?? 0,
-          category: fallbackData.category || "Médicaments",
+          commercial_name: merged.commercial_name || "",
+          dci: merged.dci || "",
+          batch_number: merged.batch_number || "",
+          expiry_date: merged.expiry_date ? String(merged.expiry_date).split('T')[0] : "",
+          status: merged.status || "Disponible",
+          quantity: merged.quantity ?? 0,
+          category: merged.category || "Autres",
         })
       }
       setLoading(false)
-
-      try {
-        const { data } = await supabase.from('samples').select('*').eq('id', resolvedParams.id).single()
-        if (data) {
-          setSampleNumber(data.sample_number)
-          form.reset({
-            commercial_name: data.commercial_name || "",
-            dci: data.dci || "",
-            batch_number: data.batch_number || "",
-            expiry_date: data.expiry_date || "",
-            status: data.status || "Conforme",
-            quantity: data.quantity ?? 0,
-            category: data.category || "Autres",
-          })
-        }
-      } catch (err) {}
     }
     fetchSample()
   }, [resolvedParams.id, form, supabase])
@@ -126,30 +127,45 @@ export default function EditSamplePage({ params }: { params: Promise<{ id: strin
   const onSubmit = async (values: z.infer<typeof formSchema>) => {
     setIsSaving(true)
     try {
+      const cleanId = decodeURIComponent(resolvedParams.id || "").trim()
       if (typeof window !== "undefined") {
         const overrides = JSON.parse(localStorage.getItem('local_sample_overrides') || '{}')
         const overrideVal = {
-          ...(overrides[resolvedParams.id] || {}),
+          ...(overrides[cleanId] || {}),
           ...values,
         }
-        overrides[resolvedParams.id] = overrideVal
+        overrides[cleanId] = overrideVal
         if (sampleNumber) overrides[sampleNumber] = overrideVal
         localStorage.setItem('local_sample_overrides', JSON.stringify(overrides))
       }
 
-      await supabase
+      // NB : public.samples ne possède pas de colonne `category`, n'envoyer que les colonnes SQL valides
+      const cloudUpdatePayload = {
+        commercial_name: values.commercial_name,
+        dci: values.dci,
+        batch_number: values.batch_number,
+        expiry_date: values.expiry_date && values.expiry_date.trim() !== "" ? values.expiry_date : null,
+        status: values.status,
+        quantity: Number(values.quantity) || 0,
+      }
+
+      const { error: updateErr } = await supabase
         .from('samples')
-        .update(values)
-        .eq('id', resolvedParams.id)
+        .update(cloudUpdatePayload)
+        .or(sampleNumber && sampleNumber !== cleanId ? `id.eq.${cleanId},sample_number.eq.${sampleNumber}` : `id.eq.${cleanId},sample_number.eq.${cleanId}`)
+
+      if (updateErr) {
+        console.warn("Avertissement mise à jour Cloud échantillon:", updateErr)
+      }
 
       broadcastDataMutation({
         entity: "samples",
         action: "update",
-        id: sampleNumber || resolvedParams.id,
+        id: sampleNumber || cleanId,
       })
 
       toast.success("Échantillon mis à jour avec succès !")
-      router.push(`/dashboard/samples/${resolvedParams.id}`)
+      router.push(`/dashboard/samples/${encodeURIComponent(cleanId)}`)
     } catch (err: any) {
       toast.error("Erreur lors de la mise à jour : " + (err.message || ""))
       console.error(err)

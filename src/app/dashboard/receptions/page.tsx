@@ -209,14 +209,6 @@ function ReceptionsContent() {
   }
 
   const fetchData = async () => {
-    const isWiped = typeof window !== 'undefined' && localStorage.getItem('all_data_wiped') === 'true'
-    if (isWiped) {
-      setReceptions([])
-      setLoading(false)
-      hasLoadedOnceRef.current = true
-      return
-    }
-
     let deletedIds: string[] = []
     let syncedIds: string[] = []
     let localData: any[] = []
@@ -241,10 +233,12 @@ function ReceptionsContent() {
                 id: recNum,
                 rec_number: recNum,
                 date_reception: parsed.formData?.date_reception || new Date().toISOString().split('T')[0],
+                type_reception: parsed.formData?.type_reception || null,
                 supplier: parsed.formData?.supplier || "DEMANDEUR NON PRÉCISÉ",
                 status: parsed.status || parsed.formData?.status || "En attente de validation",
                 inspector: parsed.formData?.inspector || "Admin EGED",
                 created_at: parsed.formData?.created_at || new Date().toISOString(),
+                samples_data: (parsed.formData?.samples || []).filter((s: any) => s.commercial_name && s.commercial_name.trim() !== ""),
                 samples: [{ count: sampleCount }],
               })
             }
@@ -276,7 +270,7 @@ function ReceptionsContent() {
     try {
       const { data, error } = await supabase
         .from('receptions')
-        .select('id, rec_number, date_reception, supplier, status, inspector, created_at, samples_data')
+        .select('id, rec_number, date_reception, type_reception, supplier, status, inspector, validator_name, validation_date, created_at, samples_data')
         .order('created_at', { ascending: false })
       if (!error && Array.isArray(data)) {
         remoteFetchSuccess = true

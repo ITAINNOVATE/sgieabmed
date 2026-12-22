@@ -4,62 +4,49 @@ import { createClient } from "@/utils/supabase/client"
 
 export async function clearAllTestData(): Promise<boolean> {
   try {
-    // 1. Nettoyage complet du localStorage
+    // 1. Nettoyage ciblé des données de test ÉCHANTILLONS uniquement (préserve déchets, centres, plans, utilisateurs)
     if (typeof window !== "undefined" && window.localStorage) {
-      localStorage.setItem('all_data_wiped', 'true')
-      localStorage.removeItem('local_movements_history')
-      localStorage.removeItem('local_sample_overrides')
-      localStorage.removeItem('reception_history_records')
+      localStorage.removeItem('all_data_wiped')
+      localStorage.setItem('local_movements_history', '[]')
+      localStorage.setItem('local_sample_overrides', '{}')
+      localStorage.setItem('reception_history_records', '[]')
+      localStorage.setItem('local_receptions_history', '[]')
+      localStorage.setItem('reception_deleted_ids', '[]')
+      localStorage.setItem('reception_synced_cloud_ids', '[]')
+      localStorage.setItem('sample_inventories_custom_v1', '[]')
+      localStorage.setItem('sample_documents_custom_v1', '[]')
       localStorage.removeItem('reception_form_autosave')
-      localStorage.removeItem('waste_batches_custom_v1')
-      localStorage.removeItem('destruction_plans_custom_v1')
-      localStorage.removeItem('reception_deleted_ids')
-      localStorage.removeItem('registered_centers_v1')
+      localStorage.removeItem('reception_last_created_number')
 
       const keysToRemove: string[] = []
       for (let i = 0; i < localStorage.length; i++) {
         const key = localStorage.key(i)
         if (key && (
-          key.startsWith('reception_') || 
-          key.startsWith('local_') || 
-          key.startsWith('sample_') ||
-          key.startsWith('waste_') ||
-          key.startsWith('destruction_') ||
-          key.includes('draft')
+          key.startsWith('reception_draft_details_') ||
+          key.startsWith('sample_draft_')
         )) {
           keysToRemove.push(key)
         }
       }
       keysToRemove.forEach(k => localStorage.removeItem(k))
-
-      // Poser le drapeau d'effacement total
-      localStorage.setItem('all_data_wiped', 'true')
     }
 
-    // 2. Suppression des données de test dans Supabase (en conservant l'admin)
+    // 2. Suppression des données de test ÉCHANTILLONS dans Supabase (sans jamais toucher aux déchets ni aux comptes)
     try {
       const supabase = createClient()
-      await supabase.from('destruction_items').delete().neq('id', '00000000-0000-0000-0000-000000000000')
-      await supabase.from('destruction_validations').delete().neq('id', '00000000-0000-0000-0000-000000000000')
-      await supabase.from('destruction_plans').delete().neq('id', '00000000-0000-0000-0000-000000000000')
-      await supabase.from('waste_batches').delete().neq('id', '00000000-0000-0000-0000-000000000000')
-      await supabase.from('inventory_items').delete().neq('id', '00000000-0000-0000-0000-000000000000')
-      await supabase.from('inventories').delete().neq('id', '00000000-0000-0000-0000-000000000000')
-      await supabase.from('movements').delete().neq('id', '00000000-0000-0000-0000-000000000000')
-      await supabase.from('samples').delete().neq('id', '00000000-0000-0000-0000-000000000000')
-      await supabase.from('receptions').delete().neq('id', '00000000-0000-0000-0000-000000000000')
-      await supabase.from('users').delete()
-        .neq('username', 'admin')
-        .neq('username', 'm.adande')
-        .neq('email', 'admin@eged.bj')
-        .neq('email', 'admin@sgie.com')
+      await Promise.allSettled([
+        supabase.from('inventories').delete().not('inv_number', 'like', 'INV-W-%'),
+        supabase.from('movements').delete().neq('id', '00000000-0000-0000-0000-000000000000'),
+        supabase.from('samples').delete().neq('id', '00000000-0000-0000-0000-000000000000'),
+        supabase.from('receptions').delete().neq('id', '00000000-0000-0000-0000-000000000000'),
+      ])
     } catch (e) {
-      console.warn("Supabase total cleanup notice:", e)
+      console.warn("Supabase sample cleanup notice:", e)
     }
 
     return true
   } catch (error) {
-    console.error("Erreur lors de la suppression totale des données:", error)
+    console.error("Erreur lors de la suppression des échantillons de test:", error)
     return false
   }
 }

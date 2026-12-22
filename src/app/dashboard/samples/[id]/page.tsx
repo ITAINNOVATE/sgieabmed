@@ -42,82 +42,165 @@ export default function SampleDetailPage({ params }: { params: Promise<{ id: str
   const [qrCodeUrl, setQrCodeUrl] = useState("")
   const supabase = createClient()
 
-  useEffect(() => {
-    async function fetchSample() {
-      const isWiped = typeof window !== 'undefined' && localStorage.getItem('all_data_wiped') === 'true'
-      if (isWiped) {
-        setSample(null)
-        setMovements([])
-        setLoading(false)
-        return
-      }
+  const fetchSampleData = async () => {
+    const cleanId = decodeURIComponent(resolvedParams.id || "").trim()
+    let foundSample: DetailedSample | null = null
+    let localMvtsMatched: any[] = []
+    let overrides: Record<string, any> = {}
 
-      let foundSample: DetailedSample | null = null
-      let foundMovements: any[] = []
+    // 1. Recherche dans les réceptions locales et overrides
+    if (typeof window !== 'undefined') {
+      try {
+        overrides = JSON.parse(localStorage.getItem('local_sample_overrides') || '{}')
+        const historyRecords = JSON.parse(localStorage.getItem('reception_history_records') || '[]')
+        for (const rec of historyRecords) {
+          const rawDetails = localStorage.getItem('reception_draft_details_' + rec.rec_number)
+          const samplesList = rawDetails
+            ? (JSON.parse(rawDetails)?.formData?.samples || [])
+            : (Array.isArray(rec.samples_data) ? rec.samples_data : [])
 
-      // 1. Recherche dans les réceptions locales
-      if (typeof window !== 'undefined') {
-        try {
-          const historyRecords = JSON.parse(localStorage.getItem('reception_history_records') || '[]')
-          for (const rec of historyRecords) {
-            const rawDetails = localStorage.getItem('reception_draft_details_' + rec.rec_number)
-            if (rawDetails) {
-              const parsed = JSON.parse(rawDetails)
-              if (parsed.formData && parsed.formData.samples) {
-                parsed.formData.samples.forEach((s: any, idx: number) => {
-                  const sId = `local-sample-${rec.rec_number}-${idx}`
-                  const sNum = `ECH-${rec.rec_number.replace('REC-', '')}-${idx + 1}`
-                  if (sId === resolvedParams.id || sNum === resolvedParams.id || s.id === resolvedParams.id) {
-                    const dciStr = Array.isArray(s.dci_list)
-                      ? s.dci_list.map((d: any) => `${d.dci} ${d.dosage || ''}`).join(', ')
-                      : (s.dci || '')
-                    foundSample = {
-                      id: sId,
-                      sample_number: sNum,
-                      reception_ref: rec.rec_number,
-                      commercial_name: (s.commercial_name || '').toUpperCase(),
-                      dci: (dciStr || s.commercial_name || '').toUpperCase(),
-                      batch_number: (s.batch || 'LOT-TEMP').toUpperCase(),
-                      quantity: Number(s.qty) || 1,
-                      status: rec.status === 'Finalisé' || rec.status === 'Validée' ? 'Disponible' : (rec.status || 'Disponible'),
-                      expiry_date: s.expiry_date || s.expiryDate || s.exp_date || '2028-12-31',
-                      current_location: s.location || 'Magasin Central (Zone A)',
-                      dosage: s.dosage || '',
-                      form: s.presentation || s.dosage_form || 'Unité',
-                      manufacturer: rec.supplier || 'Fabricant non précisé',
-                    }
-                  }
-                })
+          samplesList.forEach((s: any, idx: number) => {
+            const sId = `local-sample-${rec.rec_number}-${idx}`
+            const sNum = s.sample_number || `ECH-${rec.rec_number.replace('REC-', '')}-${idx + 1}`
+            if (sId === cleanId || sNum === cleanId || s.id === cleanId) {
+              const dciStr = Array.isArray(s.dci_list)
+                ? s.dci_list.map((d: any) => `${d.dci} ${d.dosage || ''}`).join(', ')
+                : (s.dci || '')
+              foundSample = {
+                id: sId,
+                sample_number: sNum,
+                reception_ref: rec.rec_number,
+                commercial_name: (s.commercial_name || '').toUpperCase(),
+                dci: (dciStr || s.commercial_name || '').toUpperCase(),
+                batch_number: (s.batch || s.batch_number || 'LOT-TEMP').toUpperCase(),
+                quantity: Number(s.qty ?? s.quantity) || 1,
+                status: rec.status === 'Finalisé' || rec.status === 'Validée' ? 'Disponible' : (rec.status || 'Disponible'),
+                expiry_date: s.expiry_date || s.expiryDate || s.exp_date || '2028-12-31',
+                current_location: s.location || 'Zone de Réception / Quarantaine',
+                dosage: s.dosage || '',
+                form: s.presentation || s.form || s.dosage_form || 'Unité',
+                manufacturer: rec.manufacturer || rec.supplier || 'Fabricant non précisé',
+                supplier_name: rec.supplier || 'ABMed',
               }
             }
+          })
+          if (foundSample) break
+        }
+
+        const localMvts = JSON.parse(localStorage.getItem('local_movements_history') || '[]')
+        localMvtsMatched = localMvts.filter((m: any) =>
+          m.sample_id === cleanId ||
+          m.sample_number === cleanId ||
+          (foundSample && (m.sample_id === (foundSample as any).id || m.sample_number === (foundSample as any).sample_number))
+        )
+      } catch (e) {}
+    }
+
+    // 2. Recherche distante Supabase (par id OU par sample_number, sans erreur UUID)
+    let remoteMvts: any[] = []
+    try {
+      const { data: remoteSample } = await supabase
+        .from('samples')
+        .select('*')
+        .or(`id.eq.${cleanId},sample_number.eq.${cleanId}`)
+        .maybeSingle()
+
+      if (remoteSample) {
+        foundSample = {
+          ...(foundSample || {}),
+          ...remoteSample,
+          manufacturer: remoteSample.manufacturer_name || (foundSample as any)?.manufacturer || remoteSample.supplier_name,
+        }
+      } else if (!foundSample) {
+        // Fallback dans receptions.samples_data si la table samples n'a pas encore la ligne
+        const { data: recs } = await supabase.from('receptions').select('*').limit(100)
+        if (Array.isArray(recs)) {
+          for (const rec of recs) {
+            const sList = Array.isArray(rec.samples_data) ? rec.samples_data : []
+            sList.forEach((s: any, idx: number) => {
+              const sNum = s.sample_number || `ECH-${String(rec.rec_number || '').replace('REC-', '')}-${idx + 1}`
+              const sId = `local-sample-${rec.rec_number}-${idx}`
+              if (sNum === cleanId || sId === cleanId || s.id === cleanId) {
+                foundSample = {
+                  id: sNum,
+                  sample_number: sNum,
+                  reception_ref: rec.rec_number,
+                  commercial_name: (s.commercial_name || '').toUpperCase(),
+                  dci: (s.dci || s.commercial_name || '').toUpperCase(),
+                  batch_number: (s.batch || s.batch_number || 'LOT-TEMP').toUpperCase(),
+                  quantity: Number(s.qty ?? s.quantity) || 1,
+                  status: rec.status === 'Finalisé' || rec.status === 'Validée' ? 'Disponible' : 'À localiser',
+                  expiry_date: s.exp_date || s.expiry_date || '2028-12-31',
+                  current_location: s.location || 'Zone de Réception / Quarantaine',
+                  dosage: s.dosage || '',
+                  form: s.presentation || s.form || 'Unité',
+                  manufacturer: rec.manufacturer || rec.supplier || 'Fabricant non précisé',
+                  supplier_name: rec.supplier || 'ABMed',
+                }
+              }
+            })
             if (foundSample) break
           }
-
-          const localMvts = JSON.parse(localStorage.getItem('local_movements_history') || '[]')
-          foundMovements = localMvts.filter((m: any) => 
-            m.sample_id === resolvedParams.id || 
-            m.sample_number === resolvedParams.id ||
-            (foundSample && (m.sample_id === (foundSample as any).id || m.sample_number === (foundSample as any).sample_number))
-          )
-        } catch (e) {}
+        }
       }
 
-      // 2. Recherche distante Supabase
-      try {
-        const [sampleRes, mvtRes] = await Promise.all([
-          supabase.from('samples').select('*').eq('id', resolvedParams.id).maybeSingle(),
-          supabase.from('movements').select('*').eq('sample_id', resolvedParams.id).order('movement_date', { ascending: false })
-        ])
-        if (sampleRes?.data) foundSample = sampleRes.data
-        if (mvtRes?.data && mvtRes.data.length > 0) foundMovements = mvtRes.data
-      } catch (e) {}
+      const targetNum = (foundSample as any)?.sample_number || cleanId
+      const targetId = (foundSample as any)?.id || cleanId
+      const mvtFilter = targetNum !== targetId
+        ? `sample_id.eq.${targetId},sample_number.eq.${targetNum}`
+        : `sample_id.eq.${targetId},sample_number.eq.${targetId}`
+      const { data: mvtData } = await supabase
+        .from('movements')
+        .select('*')
+        .or(mvtFilter)
+        .order('movement_date', { ascending: false })
+      if (Array.isArray(mvtData)) remoteMvts = mvtData
+    } catch (e) {}
 
-      setSample(foundSample)
-      setMovements(foundMovements)
-      setLoading(false)
+    // 3. Appliquer les overrides locaux synchronisés (localisation, mouvements, modifications)
+    if (foundSample) {
+      const s = foundSample as DetailedSample
+      const comboKey = s.commercial_name && s.batch_number
+        ? `${s.commercial_name.toUpperCase()}___${s.batch_number.toUpperCase()}`
+        : null
+      const ov =
+        overrides[cleanId] ||
+        (s.sample_number ? overrides[s.sample_number] : null) ||
+        (s.id ? overrides[s.id] : null) ||
+        (comboKey ? overrides[comboKey] : null)
+      if (ov) {
+        foundSample = {
+          ...s,
+          commercial_name: ov.commercial_name || s.commercial_name,
+          dci: ov.dci || s.dci,
+          batch_number: ov.batch_number || s.batch_number,
+          expiry_date: ov.expiry_date || s.expiry_date,
+          quantity: ov.quantity !== undefined ? Number(ov.quantity) : s.quantity,
+          status: ov.status || s.status,
+          current_location: ov.current_location || s.current_location,
+        }
+      }
     }
-    fetchSample()
-  }, [resolvedParams.id, supabase])
+
+    // Fusionner et dédupliquer les mouvements (Cloud + Local)
+    const mvtMap = new Map<string, any>()
+    remoteMvts.forEach((m: any) => mvtMap.set(m.mvt_number || m.id, m))
+    localMvtsMatched.forEach((m: any) => {
+      const k = m.mvt_number || m.id
+      if (!mvtMap.has(k)) mvtMap.set(k, m)
+    })
+    const mergedMvts = Array.from(mvtMap.values()).sort(
+      (a, b) => new Date(b.movement_date || 0).getTime() - new Date(a.movement_date || 0).getTime()
+    )
+
+    setSample(foundSample)
+    setMovements(mergedMvts)
+    setLoading(false)
+  }
+
+  useEffect(() => {
+    fetchSampleData()
+  }, [resolvedParams.id])
 
   // Générer le QR Code contenant le récapitulatif complet du produit
   useEffect(() => {
@@ -164,8 +247,7 @@ export default function SampleDetailPage({ params }: { params: Promise<{ id: str
   }
 
   const refreshSample = async () => {
-    const { data } = await supabase.from('samples').select('*').eq('id', resolvedParams.id).single()
-    if (data) setSample(data)
+    await fetchSampleData()
   }
 
   if (loading) return <div className="p-8 text-center text-muted-foreground animate-pulse">Chargement de la fiche échantillon...</div>

@@ -4,10 +4,12 @@ import { createClient } from "@/utils/supabase/client"
 
 // ─── REMISE À ZÉRO UNIQUE DES DONNÉES ÉCHANTILLONS (navigateur & Cloud) ───────────────────
 // Changer SAMPLE_RESET_VERSION pour déclencher une nouvelle purge complète sur tous les postes.
-export const SAMPLE_RESET_VERSION = "2026-10-25-admin-eged-v3"
+// NE TOUCHE JAMAIS aux déchets, plans de destruction, centres, rendez-vous ou utilisateurs.
+export const SAMPLE_RESET_VERSION = "2026-12-22-clean-samples-v4"
 
 const SAMPLE_LOCAL_KEYS = [
   "reception_history_records",
+  "local_receptions_history",
   "reception_deleted_ids",
   "reception_synced_cloud_ids",
   "local_movements_history",
@@ -82,16 +84,15 @@ export function runSampleResetOnce() {
     }
     keysToRemove.forEach((k) => localStorage.removeItem(k))
 
-    // Marquer l'état effacé
-    localStorage.setItem("all_data_wiped", "true")
+    // Ne PAS bloquer la synchronisation Cloud des futures réceptions réelles
+    localStorage.removeItem("all_data_wiped")
     localStorage.setItem("sample_reset_version", SAMPLE_RESET_VERSION)
 
-    // 3. Purge Supabase Cloud en arrière-plan (échantillons, réceptions, mouvements, inventaires)
+    // 3. Purge Supabase Cloud en arrière-plan (UNIQUEMENT les tables échantillons, jamais les déchets)
     try {
       const supabase = createClient()
       Promise.allSettled([
-        supabase.from("inventory_items").delete().neq("id", "00000000-0000-0000-0000-000000000000"),
-        supabase.from("inventories").delete().neq("id", "00000000-0000-0000-0000-000000000000"),
+        supabase.from("inventories").delete().not("inv_number", "like", "INV-W-%"),
         supabase.from("movements").delete().neq("id", "00000000-0000-0000-0000-000000000000"),
         supabase.from("samples").delete().neq("id", "00000000-0000-0000-0000-000000000000"),
         supabase.from("receptions").delete().neq("id", "00000000-0000-0000-0000-000000000000"),

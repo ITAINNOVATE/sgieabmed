@@ -931,11 +931,13 @@ function NewReceptionContent() {
         id: values.rec_number,
         rec_number: values.rec_number,
         date_reception: values.date_reception || new Date().toISOString().split('T')[0],
+        type_reception: values.type_reception || null,
         center_code: centerCodeToUse,
         supplier: values.supplier || "DEMANDEUR NON PRÉCISÉ",
         status: status,
         inspector: values.inspector || "Admin EGED",
         created_at: new Date().toISOString(),
+        samples_data: (values.samples || []).filter(s => s.commercial_name && s.commercial_name.trim() !== ""),
         samples: [{ count: (values.samples || []).filter(s => s.commercial_name && s.commercial_name.trim() !== "").length }],
       }
       const filteredHistory = existingHistory.filter((r: any) => r.rec_number !== values.rec_number)
@@ -1045,6 +1047,8 @@ function NewReceptionContent() {
             new_quantity: Number(sample.qty) || 1,
             new_status: status === "Validée" ? "Disponible" : "À localiser",
             new_location: "Zone de Réception / Quarantaine",
+            reference_document: values.rec_number,
+            type_reception: values.type_reception || null,
           }
         })
 

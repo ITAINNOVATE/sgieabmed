@@ -71,11 +71,6 @@ export default function DocumentsClient({ initialDocuments = [], samplesList = [
   // Chargement et synchronisation exhaustifs des documents échantillons
   const loadDocuments = async () => {
     try {
-      if (typeof window !== "undefined" && localStorage.getItem('all_data_wiped') === 'true') {
-        setDocuments([])
-        return
-      }
-
       const docsMap = new Map<string, SampleArchivedDocument>()
 
       // 1. Charger depuis le stockage direct des documents échantillons

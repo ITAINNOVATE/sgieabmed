@@ -26,8 +26,6 @@ import {
   Trash2
 } from 'lucide-react';
 import Link from 'next/link';
-import { toast } from 'sonner';
-import { clearAllTestData } from '@/utils/clean-test-data';
 import { SAMPLE_CATEGORIES, getSampleCategory } from '@/types/sample-types';
 
 interface InventorySample {
@@ -226,20 +224,6 @@ function InventoryContent() {
               <Plus className="h-3.5 w-3.5" /> Nouvelle Réception {activeCategory ? `(${activeCategory.shortLabel})` : ""}
             </Button>
           </Link>
-          <Button 
-            size="sm" 
-            variant="outline"
-            className="text-destructive hover:bg-destructive/10 border-destructive/30 text-xs font-bold gap-1.5 h-8 px-3"
-            onClick={async () => {
-              if (window.confirm("Êtes-vous sûr de vouloir effacer toutes les réceptions, mouvements, stocks et inventaires ?")) {
-                await clearAllTestData();
-                toast.success("Tous les inventaires et données de test ont été effacés avec succès !");
-                setInventories([]);
-              }
-            }}
-          >
-            <Trash2 className="h-3.5 w-3.5 text-destructive" /> Effacer inventaires & données
-          </Button>
           <Button asChild size="sm" className="bg-[#1B5C2E] hover:bg-[#154824] text-white shadow-2xs text-xs font-bold gap-1.5 h-8 px-3 border-0">
             <Link href="/dashboard/inventory/new">
               <Plus className="h-3.5 w-3.5" /> Démarrer un inventaire

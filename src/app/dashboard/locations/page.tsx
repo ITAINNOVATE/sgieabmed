@@ -505,10 +505,14 @@ function LocationsContent() {
 
         const overrides = JSON.parse(localStorage.getItem('local_sample_overrides') || '{}')
         Object.entries(overrides).forEach(([key, val]: [string, any]) => {
-          if (sampleMap.has(key)) {
+          if (!val || typeof val !== 'object') return
+          const canonicalKey = val.sample_number || key
+          if (sampleMap.has(canonicalKey)) {
+            sampleMap.set(canonicalKey, { ...sampleMap.get(canonicalKey), ...val })
+          } else if (sampleMap.has(key)) {
             sampleMap.set(key, { ...sampleMap.get(key), ...val })
-          } else if (val.shelf_id || val.storage_location) {
-            sampleMap.set(key, { id: key, ...val })
+          } else if (val.shelf_id && val.commercial_name) {
+            sampleMap.set(canonicalKey, { id: canonicalKey, sample_number: canonicalKey, ...val })
           }
         })
 
@@ -596,14 +600,10 @@ function LocationsContent() {
     // 1. Affichage instantané (0ms) depuis localStorage
     buildAndApplyHierarchy(localR, localZ, localC, localS, [], [], [], [], [])
 
-    // 2. Synchronisation silencieuse en arrière-plan depuis Supabase
+    // 2. Synchronisation silencieuse en arrière-plan depuis Supabase (colonnes SQL valides uniquement)
     try {
-      const [{ data: r }, { data: z }, { data: c }, { data: s }, { data: samples }, { data: waste }] = await Promise.all([
-        supabase.from('rooms').select('*').order('name'),
-        supabase.from('zones').select('*').order('name'),
-        supabase.from('cabinets').select('*').order('name'),
-        supabase.from('shelves').select('*').order('name'),
-        supabase.from('samples').select('id, sample_number, commercial_name, status, shelf_id, storage_location'),
+      const [{ data: samples }, { data: waste }] = await Promise.all([
+        supabase.from('samples').select('id, sample_number, commercial_name, status, current_location'),
         supabase.from('waste_batches').select('id, batch_number, commercial_name, waste_type, status, current_location'),
       ])
       const mappedWaste = (waste || [])
@@ -620,14 +620,14 @@ function LocationsContent() {
         localZ,
         localC,
         localS,
-        r || [],
-        z || [],
-        c || [],
-        s || [],
+        [],
+        [],
+        [],
+        [],
         [...(samples || []), ...mappedWaste]
       )
     } catch {
-      // Supabase inaccessible ou tables manquantes
+      // Supabase inaccessible
     }
   }, [buildAndApplyHierarchy, supabase])
 

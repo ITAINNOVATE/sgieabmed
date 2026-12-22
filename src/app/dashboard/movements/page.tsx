@@ -13,7 +13,6 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import { Input } from "@/components/ui/input"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { toast } from "sonner"
-import { clearAllTestData } from "@/utils/clean-test-data"
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog"
 import { ArrowRightLeft, ArrowUpRight, ArrowDownRight, Plus, ShieldAlert, CheckCircle2, RotateCcw, Search, FileText, Trash2, Eye } from "lucide-react"
 import { SAMPLE_CATEGORIES, getSampleCategory, matchesSampleCategory } from "@/types/sample-types"
@@ -129,22 +128,40 @@ function MovementsContent() {
       hasLoadedOnceRef.current = true
     }
 
-    // 2. Chargement Supabase Cloud
+    // 2. Chargement Supabase Cloud (+ enrichissement type_reception depuis receptions)
     let remoteMovements: any[] = []
     try {
       const supabase = createClient()
-      const { data } = await supabase
-        .from('movements')
-        .select('*')
-        .order('movement_date', { ascending: false })
+      const [mRes, rRes] = await Promise.all([
+        supabase.from('movements').select('*').order('movement_date', { ascending: false }),
+        supabase.from('receptions').select('rec_number, type_reception'),
+      ])
 
-      if (data && data.length > 0) {
-        remoteMovements = data.map((m: any) => ({
-          ...m,
-          commercial_name: m.commercial_name || "Échantillon",
-          batch_number: m.batch_number || "LOT-SANS",
-          operator: m.operator || 'Admin EGED'
-        }))
+      const recTypeMap = new Map<string, string>()
+      if (Array.isArray(rRes.data)) {
+        rRes.data.forEach((r: any) => {
+          if (r.rec_number && r.type_reception) recTypeMap.set(r.rec_number, r.type_reception)
+        })
+      }
+
+      if (mRes.data && mRes.data.length > 0) {
+        remoteMovements = mRes.data.map((m: any) => {
+          let resolvedType = m.type_reception || (m.reference_document ? recTypeMap.get(m.reference_document) : undefined)
+          if (!resolvedType && m.sample_number && typeof m.sample_number === 'string' && m.sample_number.startsWith('ECH-')) {
+            const parts = m.sample_number.split('-')
+            if (parts.length >= 4) {
+              const guessedRec = `REC-${parts.slice(1, -1).join('-')}`
+              resolvedType = recTypeMap.get(guessedRec)
+            }
+          }
+          return {
+            ...m,
+            commercial_name: m.commercial_name || "Échantillon",
+            batch_number: m.batch_number || "LOT-SANS",
+            operator: m.operator || 'Admin EGED',
+            type_reception: resolvedType || m.type_reception,
+          }
+        })
       }
     } catch (e) {
       console.warn("Supabase fetch movements warning:", e)
@@ -260,20 +277,6 @@ function MovementsContent() {
               <Plus className="h-3.5 w-3.5" /> Nouvelle Réception {activeCategory ? `(${activeCategory.shortLabel})` : ""}
             </Button>
           </Link>
-          <Button 
-            size="sm" 
-            variant="outline"
-            className="text-destructive hover:bg-destructive/10 border-destructive/30 text-xs font-bold gap-1.5 h-8 px-3"
-            onClick={async () => {
-              if (window.confirm("Êtes-vous sûr de vouloir effacer toutes les données de test ? Cette action réinitialisera l'historique des mouvements.")) {
-                await clearAllTestData()
-                toast.success("Toutes les données de test ont été effacées avec succès !")
-                window.location.reload()
-              }
-            }}
-          >
-            <Trash2 className="h-3.5 w-3.5 text-destructive" /> Effacer données de test
-          </Button>
           <Button size="sm" className="bg-[#1B5C2E] hover:bg-[#154824] text-white shadow-2xs text-xs font-bold gap-1.5 h-8 px-3 border-0" asChild>
             <Link href="/dashboard/movements/new">
               <Plus className="h-3.5 w-3.5" /> Enregistrer un mouvement

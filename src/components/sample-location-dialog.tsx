@@ -54,62 +54,26 @@ export function SampleLocationDialog({ open, onOpenChange, sample, onSuccess }: 
   const [isSaving, setIsSaving] = useState(false)
   const [shelfSampleCount, setShelfSampleCount] = useState<number | null>(null)
 
-  // Load all hierarchy on open
+  // Load all hierarchy on open (synchronisé via CLOUD_KV_SYNC)
   useEffect(() => {
     if (!open) return
-    async function load() {
-      // Charger les données locales d'abord
-      const localR = getLocalRooms()
-      const localZ = getLocalZones()
-      const localC = getLocalCabinets()
-      const localS = getLocalShelves()
+    const localR = getLocalRooms()
+    const localZ = getLocalZones()
+    const localC = getLocalCabinets()
+    const localS = getLocalShelves()
 
-      let rList: Room[] = [...localR]
-      let zList: Zone[] = [...localZ]
-      let cList: Cabinet[] = [...localC]
-      let sList: Shelf[] = localS.map(s => ({
-        ...s,
-        is_full: !!s.is_full,
-        capacity_max: s.capacity_max ?? null
-      }))
-
-      try {
-        const [{ data: r }, { data: z }, { data: c }, { data: s }] = await Promise.all([
-          supabase.from('rooms').select('id, name').order('name'),
-          supabase.from('zones').select('id, name, room_id').order('name'),
-          supabase.from('cabinets').select('id, name, zone_id').order('name'),
-          supabase.from('shelves').select('id, name, cabinet_id, is_full, capacity_max').eq('is_full', false).order('name'),
-        ])
-        if (r && r.length > 0) {
-          const ids = new Set(rList.map(item => item.id))
-          r.forEach(item => { if (!ids.has(item.id)) rList.push(item) })
-        }
-        if (z && z.length > 0) {
-          const ids = new Set(zList.map(item => item.id))
-          z.forEach(item => { if (!ids.has(item.id)) zList.push(item) })
-        }
-        if (c && c.length > 0) {
-          const ids = new Set(cList.map(item => item.id))
-          c.forEach(item => { if (!ids.has(item.id)) cList.push(item) })
-        }
-        if (s && s.length > 0) {
-          const ids = new Set(sList.map(item => item.id))
-          s.forEach(item => { if (!ids.has(item.id)) sList.push(item) })
-        }
-      } catch {
-        // Mode hors-ligne / fallback local
-      }
-
-      setRooms(rList)
-      setZones(zList)
-      setCabinets(cList)
-      setShelves(sList.filter(s => !s.is_full))
-    }
-    load()
+    setRooms([...localR])
+    setZones([...localZ])
+    setCabinets([...localC])
+    setShelves(
+      localS
+        .map(s => ({ ...s, is_full: !!s.is_full, capacity_max: s.capacity_max ?? null }))
+        .filter(s => !s.is_full)
+    )
     // reset
     setSelectedRoom(""); setSelectedZone(""); setSelectedCabinet(""); setSelectedShelf("")
     setPositionDetail(""); setStillAvailable("yes"); setShelfSampleCount(null)
-  }, [open, supabase])
+  }, [open])
 
   // Filter cascade
   useEffect(() => {
@@ -136,36 +100,27 @@ export function SampleLocationDialog({ open, onOpenChange, sample, onSuccess }: 
     }
   }, [selectedCabinet, shelves])
 
-  // Load sample count for selected shelf
+  // Load sample count for selected shelf from synchronized overrides
   useEffect(() => {
     if (!selectedShelf) { setShelfSampleCount(null); return }
-    async function countSamples() {
+    let count = 0
+    if (typeof window !== "undefined") {
       try {
-        const { count } = await supabase
-          .from('samples')
-          .select('id', { count: 'exact', head: true })
-          .eq('shelf_id', selectedShelf)
-          .neq('status', 'Rejeté')
-        if (count !== null && count !== undefined) {
-          setShelfSampleCount(count)
-          return
-        }
+        const overrides = JSON.parse(localStorage.getItem('local_sample_overrides') || '{}')
+        const seen = new Set<string>()
+        Object.entries(overrides).forEach(([k, item]: [string, any]) => {
+          if (item && item.shelf_id === selectedShelf && item.status !== 'Rejeté') {
+            const dedupeKey = item.sample_number || k
+            if (!seen.has(dedupeKey)) {
+              seen.add(dedupeKey)
+              count++
+            }
+          }
+        })
       } catch {}
-
-      // Fallback local counting
-      let count = 0
-      if (typeof window !== "undefined") {
-        try {
-          const overrides = JSON.parse(localStorage.getItem('local_sample_overrides') || '{}')
-          Object.values(overrides).forEach((item: any) => {
-            if (item && item.shelf_id === selectedShelf && item.status !== 'Rejeté') count++
-          })
-        } catch {}
-      }
-      setShelfSampleCount(count)
     }
-    countSamples()
-  }, [selectedShelf, supabase])
+    setShelfSampleCount(count)
+  }, [selectedShelf])
 
   const selectedShelfData = filteredShelves.find(s => s.id === selectedShelf)
 
@@ -173,40 +128,44 @@ export function SampleLocationDialog({ open, onOpenChange, sample, onSuccess }: 
     if (!sample || !selectedShelf) return
     setIsSaving(true)
     const locationPath = buildLocationPath()
+    const fullLocation = positionDetail.trim() ? `${locationPath} (${positionDetail.trim()})` : locationPath
     const mvtNumber = `MVT-${new Date().getFullYear()}-${Math.floor(10000 + Math.random() * 90000)}`
 
+    let operatorName = "Admin EGED"
     try {
-      // 1. Tenter la mise à jour Supabase
+      const storedUser = localStorage.getItem("eged_current_user_v1")
+      if (storedUser) {
+        const u = JSON.parse(storedUser)
+        const resolved = `${u.first_name || ""} ${u.last_name || ""}`.trim() || u.name
+        if (resolved) operatorName = resolved
+      }
+    } catch {}
+
+    try {
+      // 1. Mise à jour Supabase avec uniquement les colonnes SQL valides de public.samples
       try {
         await Promise.race([
           sample.sample_number
             ? supabase
                 .from('samples')
                 .update({
-                  shelf_id: selectedShelf,
-                  position_details: positionDetail || null,
                   status: 'Disponible',
-                  current_location: locationPath,
+                  current_location: fullLocation,
                 })
                 .eq('sample_number', sample.sample_number)
             : supabase
                 .from('samples')
                 .update({
-                  shelf_id: selectedShelf,
-                  position_details: positionDetail || null,
                   status: 'Disponible',
-                  current_location: locationPath,
+                  current_location: fullLocation,
                 })
                 .eq('id', sample.id),
           new Promise((_, reject) => setTimeout(() => reject(new Error('timeout')), 3500))
         ])
       } catch {}
 
-      // 2. Si étagère déclarée pleine
+      // 2. Si étagère déclarée pleine (synchronisée via CLOUD_KV_SYNC)
       if (stillAvailable === "no") {
-        try {
-          await supabase.from('shelves').update({ is_full: true }).eq('id', selectedShelf)
-        } catch {}
         updateLocalShelf(selectedShelf, { is_full: true })
       }
 
@@ -219,24 +178,29 @@ export function SampleLocationDialog({ open, onOpenChange, sample, onSuccess }: 
           commercial_name: sample.commercial_name || 'Échantillon',
           batch_number: sample.batch_number || 'LOT-SANS',
           movement_type: 'Transfert',
-          quantity: 1,
+          quantity: Number(sample.quantity) || 1,
+          operator: operatorName,
           reason: 'Localisation initiale',
           source_location: sample.current_location || 'Zone de Réception / Quarantaine',
-          destination_location: locationPath,
-          observations: `Emplacement assigné : ${locationPath}${positionDetail ? ` — Position : ${positionDetail}` : ''}`,
+          destination_location: fullLocation,
+          observations: `Emplacement assigné : ${fullLocation}`,
+          reference_document: sample.reception_ref || null,
         })
       } catch {}
 
-      // 4. Persistance garantie dans localStorage (overrides et historique mouvements)
+      // 4. Persistance garantie dans localStorage (répliquée multi-PC via CLOUD_KV_SYNC)
       if (typeof window !== "undefined") {
         try {
           const overrides = JSON.parse(localStorage.getItem('local_sample_overrides') || '{}')
           const overrideVal = {
             ...(overrides[sample.id] || {}),
+            ...(sample.sample_number ? (overrides[sample.sample_number] || {}) : {}),
+            sample_number: sample.sample_number || sample.id,
+            commercial_name: sample.commercial_name,
             shelf_id: selectedShelf,
-            position_details: positionDetail || null,
+            position_details: positionDetail.trim() || null,
             status: 'Disponible',
-            current_location: locationPath,
+            current_location: fullLocation,
           }
           overrides[sample.id] = overrideVal
           if (sample.sample_number) overrides[sample.sample_number] = overrideVal
@@ -251,11 +215,17 @@ export function SampleLocationDialog({ open, onOpenChange, sample, onSuccess }: 
             commercial_name: sample.commercial_name,
             batch_number: sample.batch_number,
             movement_type: 'Transfert',
-            quantity: 1,
+            quantity: Number(sample.quantity) || 1,
+            operator: operatorName,
             reason: 'Localisation initiale',
-            destination: locationPath,
-            observations: `Emplacement assigné : ${locationPath}${positionDetail ? ` — Position : ${positionDetail}` : ''}`,
+            source_location: sample.current_location || 'Zone de Réception / Quarantaine',
+            destination_location: fullLocation,
+            destination: fullLocation,
+            observations: `Emplacement assigné : ${fullLocation}`,
             movement_date: new Date().toISOString(),
+            reference_document: sample.reception_ref || null,
+            type_reception: sample.type_reception || null,
+            status: 'Validé',
           })
           localStorage.setItem('local_movements_history', JSON.stringify(localMovements))
         } catch {}

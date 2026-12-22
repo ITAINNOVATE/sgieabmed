@@ -26,7 +26,6 @@ import { createClient } from "@/utils/supabase/client"
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
 import { toast } from "sonner"
 import { exportToExcel, exportToPDF } from "@/utils/exportUtils"
-import { clearAllTestData } from "@/utils/clean-test-data"
 import { Checkbox } from "@/components/ui/checkbox"
 import { LabelPrintDialog } from "@/components/label-print-dialog"
 import { SampleLocationDialog } from "@/components/sample-location-dialog"
@@ -361,7 +360,11 @@ function SamplesContent() {
 
           if (override) {
             sampleMap.set(key, { 
-              ...sample, 
+              ...sample,
+              commercial_name: override.commercial_name || sample.commercial_name,
+              dci: override.dci || sample.dci,
+              batch_number: override.batch_number || sample.batch_number,
+              expiry_date: override.expiry_date || sample.expiry_date,
               quantity: override.quantity !== undefined ? Number(override.quantity) : sample.quantity,
               status: override.status || sample.status,
               current_location: override.current_location || sample.current_location
@@ -652,19 +655,6 @@ function SamplesContent() {
           )}
           <Button variant="outline" className="shadow-sm rounded-xl text-xs h-9" onClick={handleExportExcel}><Download className="mr-2 h-4 w-4" /> Export Excel</Button>
           <Button variant="outline" className="shadow-sm rounded-xl text-xs h-9" onClick={handleExportPDF}><FileText className="mr-2 h-4 w-4" /> Export PDF</Button>
-          <Button 
-            variant="outline" 
-            className="shadow-sm rounded-xl text-destructive hover:bg-destructive/10 border-destructive/30 text-xs h-9"
-            onClick={async () => {
-              if (window.confirm("Êtes-vous sûr de vouloir effacer toutes les données de test ? Cette action réinitialisera les mouvements et les stocks.")) {
-                await clearAllTestData()
-                toast.success("Toutes les données de test ont été effacées avec succès !")
-                fetchData()
-              }
-            }}
-          >
-            <Trash2 className="mr-1.5 h-3.5 w-3.5 text-destructive" /> Effacer test
-          </Button>
         </div>
       </div>
 

@@ -170,6 +170,16 @@ export default function NewInventoryPage() {
         localStorage.setItem('sample_inventories_custom_v1', JSON.stringify([newInventory, ...stored]))
       } catch (e) {}
 
+      let controllerName = 'Admin EGED'
+      try {
+        const storedUser = localStorage.getItem('eged_current_user_v1')
+        if (storedUser) {
+          const u = JSON.parse(storedUser)
+          const resolved = `${u.first_name || ''} ${u.last_name || ''}`.trim() || u.name
+          if (resolved) controllerName = resolved
+        }
+      } catch (e) {}
+
       // 3. Synchronisation Supabase Cloud (colonnes SQL valides de public.inventories)
       const syncPromise = supabase.from('inventories').upsert({
         id: invId,
@@ -180,7 +190,7 @@ export default function NewInventoryPage() {
         inventory_type: values.inventory_type,
         status: 'En cours',
         items_count: items.length,
-        controller: 'Admin EGED',
+        controller: controllerName,
         observations: JSON.stringify({ items, completed_at: null }),
         created_at: nowIso,
       }, { onConflict: 'inv_number' })

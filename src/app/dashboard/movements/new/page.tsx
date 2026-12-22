@@ -324,56 +324,99 @@ export default function NewMovementPage() {
 
   useEffect(() => {
     async function fetchSamples() {
-      let remoteSamples: any[] = []
+      let deletedIds: string[] = []
       try {
-        const { data } = await supabase.from('samples').select('*').order('created_at', { ascending: false });
-        if (data && data.length > 0) remoteSamples = data
+        deletedIds = JSON.parse(localStorage.getItem('reception_deleted_ids') || '[]')
+      } catch (e) {}
+
+      let remoteSamples: any[] = []
+      const recTypeMap = new Map<string, string>()
+      try {
+        const [sRes, rRes] = await Promise.all([
+          supabase.from('samples').select('*').order('created_at', { ascending: false }),
+          supabase.from('receptions').select('rec_number, type_reception, supplier, status, samples_data'),
+        ])
+        if (Array.isArray(rRes.data)) {
+          rRes.data.forEach((r: any) => {
+            if (r.rec_number && r.type_reception) recTypeMap.set(r.rec_number, r.type_reception)
+          })
+        }
+        const remoteMap = new Map<string, any>()
+        if (Array.isArray(sRes.data)) {
+          sRes.data.forEach((s: any) => {
+            if (deletedIds.includes(s.id) || deletedIds.includes(s.sample_number) || (s.reception_ref && deletedIds.includes(s.reception_ref))) return
+            const key = s.sample_number || s.id
+            remoteMap.set(key, {
+              ...s,
+              type_reception: s.type_reception || (s.reception_ref ? recTypeMap.get(s.reception_ref) : undefined),
+            })
+          })
+        }
+        if (Array.isArray(rRes.data)) {
+          rRes.data.forEach((r: any) => {
+            if (!r.rec_number || deletedIds.includes(r.rec_number)) return
+            const sList = Array.isArray(r.samples_data) ? r.samples_data : []
+            sList.forEach((s: any, idx: number) => {
+              if (!s.commercial_name) return
+              const sNum = s.sample_number || `ECH-${String(r.rec_number).replace('REC-', '')}-${idx + 1}`
+              if (!remoteMap.has(sNum) && !deletedIds.includes(sNum)) {
+                remoteMap.set(sNum, {
+                  id: sNum,
+                  sample_number: sNum,
+                  reception_ref: r.rec_number,
+                  commercial_name: (s.commercial_name || '').toUpperCase(),
+                  batch_number: (s.batch || s.batch_number || 'LOT-TEMP').toUpperCase(),
+                  expiry_date: s.exp_date || s.expiry_date || '2028-12-31',
+                  quantity: Number(s.qty ?? s.quantity) || 1,
+                  unit: s.unit || 'Boîtes',
+                  status: r.status === 'Validée' || r.status === 'Finalisé' ? 'Disponible' : 'À localiser',
+                  current_location: s.location || 'Zone de Réception / Quarantaine',
+                  type_reception: r.type_reception,
+                })
+              }
+            })
+          })
+        }
+        remoteSamples = Array.from(remoteMap.values())
       } catch (e) {
         console.warn("Erreur Supabase samples:", e)
       }
 
-      const defaultSamples = [
-        { id: 'sample-1', sample_number: 'ECH-2026-8832', commercial_name: 'AMOXICILLINE 500MG', batch_number: 'LOT-8832', expiry_date: '2028-11-30', quantity: 150, unit: 'Boîtes', status: 'Disponible', current_location: 'MAG-A1-E3' },
-        { id: 'sample-2', sample_number: 'ECH-2026-1192', commercial_name: 'PARACÉTAMOL 1G', batch_number: 'LOT-1192', expiry_date: '2027-08-15', quantity: 50, unit: 'Flacons', status: 'Disponible', current_location: 'MAG-A2-E1' },
-        { id: 'sample-3', sample_number: 'ECH-2026-9920', commercial_name: 'IBUPROFÈNE 400MG', batch_number: 'LOT-9920', expiry_date: '2027-05-20', quantity: 20, unit: 'Boîtes', status: 'En quarantaine', current_location: 'QUAR-01' },
-        { id: 'sample-4', sample_number: 'ECH-2026-7331', commercial_name: 'CÉFOTAXIME 1G', batch_number: 'LOT-7331', expiry_date: '2028-03-10', quantity: 10, unit: 'Ampoules', status: 'Disponible', current_location: 'MAG-A3-E2' },
-        { id: 'sample-5', sample_number: 'ECH-2026-4410', commercial_name: 'ARTEMETHER + LUMEFANTRINE 80/480MG', batch_number: 'LOT-4410', expiry_date: '2029-01-31', quantity: 200, unit: 'Boîtes', status: 'Disponible', current_location: 'MAG-B1-E4' },
-      ]
-
       let localSamples: any[] = []
       try {
         const historyRecords = JSON.parse(localStorage.getItem('reception_history_records') || '[]')
-        const deletedIds = JSON.parse(localStorage.getItem('reception_deleted_ids') || '[]')
         historyRecords.forEach((rec: any) => {
           if (deletedIds.includes(rec.rec_number) || deletedIds.includes(rec.id)) return
           const rawDetails = localStorage.getItem('reception_draft_details_' + rec.rec_number)
-          if (rawDetails) {
-            const parsed = JSON.parse(rawDetails)
-            if (parsed.formData && parsed.formData.samples) {
-              parsed.formData.samples.forEach((s: any, idx: number) => {
-                if (s.commercial_name && s.commercial_name.trim() !== '') {
-                  localSamples.push({
-                    id: `local-sample-${rec.rec_number}-${idx}`,
-                    sample_number: `ECH-${rec.rec_number.replace('REC-', '')}-${idx + 1}`,
-                    commercial_name: s.commercial_name.toUpperCase(),
-                    batch_number: (s.batch || 'LOT-TEMP').toUpperCase(),
-                    expiry_date: s.expiry_date || s.expiryDate || s.exp_date || '2028-12-31',
-                    quantity: Number(s.qty) || 1,
-                    unit: s.unit || 'Boîtes',
-                    status: 'Disponible',
-                    current_location: 'Magasin Central (Zone A)',
-                  })
-                }
+          const parsedSamples = rawDetails
+            ? (JSON.parse(rawDetails)?.formData?.samples || [])
+            : (Array.isArray(rec.samples_data) ? rec.samples_data : [])
+          const recType = (rawDetails ? JSON.parse(rawDetails)?.formData?.type_reception : null) || rec.type_reception
+          parsedSamples.forEach((s: any, idx: number) => {
+            if (s.commercial_name && s.commercial_name.trim() !== '') {
+              const sNum = s.sample_number || `ECH-${rec.rec_number.replace('REC-', '')}-${idx + 1}`
+              if (deletedIds.includes(sNum)) return
+              localSamples.push({
+                id: `local-sample-${rec.rec_number}-${idx}`,
+                sample_number: sNum,
+                reception_ref: rec.rec_number,
+                commercial_name: s.commercial_name.toUpperCase(),
+                batch_number: (s.batch || s.batch_number || 'LOT-TEMP').toUpperCase(),
+                expiry_date: s.expiry_date || s.expiryDate || s.exp_date || '2028-12-31',
+                quantity: Number(s.qty ?? s.quantity) || 1,
+                unit: s.unit || 'Boîtes',
+                status: rec.status === 'Validée' || rec.status === 'Finalisé' ? 'Disponible' : 'À localiser',
+                current_location: s.location || 'Zone de Réception / Quarantaine',
+                type_reception: recType,
               })
             }
-          }
+          })
         })
       } catch (e) {}
 
       const sampleMap = new Map<string, any>()
-      defaultSamples.forEach(s => sampleMap.set(s.id, s))
-      localSamples.forEach(s => sampleMap.set(s.id, s))
-      remoteSamples.forEach(s => sampleMap.set(s.id || s.sample_number, s))
+      localSamples.forEach(s => sampleMap.set(s.sample_number || s.id, s))
+      remoteSamples.forEach(s => sampleMap.set(s.sample_number || s.id, s))
 
       // Appliquer les mises à jour de stock issues des mouvements validés
       try {
@@ -496,12 +539,17 @@ export default function NewMovementPage() {
         const storedUser = localStorage.getItem("eged_current_user_v1");
         if (storedUser) {
           const parsed = JSON.parse(storedUser);
-          if (parsed.name) operatorName = parsed.name;
+          const resolvedName = `${parsed.first_name || ""} ${parsed.last_name || ""}`.trim() || parsed.name;
+          if (resolvedName) operatorName = resolvedName;
         }
       } catch (e) {}
 
       const destLocation = values.movement_type === "Expression de besoin"
         ? `Personnel : ${values.beneficiary_name || 'Demande personnel'}`
+        : values.movement_type === "Transfert vers Magasin des déchets"
+        ? "Magasin des déchets"
+        : values.movement_type === "Destruction"
+        ? "Destruction / Neutralisation"
         : (["Déplacer vers autre localisation", "Transfert"].includes(values.movement_type) ? values.destination_location : null);
 
       const mvtData: any = {
@@ -527,6 +575,8 @@ export default function NewMovementPage() {
         new_quantity: newQuantity,
         new_status: newStatus,
         new_location: newLocation,
+        reference_document: selectedSample.reception_ref || null,
+        type_reception: selectedSample.type_reception || null,
       };
 
       // 1. Sauvegarde locale immédiate du mouvement
@@ -573,6 +623,7 @@ export default function NewMovementPage() {
               reason: values.reason,
               observations: values.observations || "",
               status: "Validé",
+              reference_document: selectedSample.reception_ref || null,
             }, { onConflict: 'mvt_number' }),
             selectedSample.sample_number
               ? supabase.from('samples').update({
