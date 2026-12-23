@@ -5,7 +5,7 @@ import { createClient } from "@/utils/supabase/client"
 // ─── REMISE À ZÉRO UNIQUE DES DONNÉES ÉCHANTILLONS (navigateur & Cloud) ───────────────────
 // Changer SAMPLE_RESET_VERSION pour déclencher une nouvelle purge complète sur tous les postes.
 // NE TOUCHE JAMAIS aux déchets, plans de destruction, centres, rendez-vous ou utilisateurs.
-export const SAMPLE_RESET_VERSION = "2026-12-22-clean-samples-v4"
+export const SAMPLE_RESET_VERSION = "2026-12-23-post-demo-clean-v5"
 
 const SAMPLE_LOCAL_KEYS = [
   "reception_history_records",
